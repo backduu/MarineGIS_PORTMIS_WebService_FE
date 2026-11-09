@@ -26,3 +26,6 @@ dist-ssr
 # ENVIRONMENT
 .env
 .env.local
+
+# Copernicus 전처리 산출물 (scripts/preprocess_copernicus.py 로 재생성 가능, 약 40MB)
+public/data/ocean/
