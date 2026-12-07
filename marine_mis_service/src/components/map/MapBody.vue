@@ -5,6 +5,7 @@
 import { onMounted, ref, onBeforeUnmount } from 'vue';
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
+import { useOceanStore } from '@/store/useOceanStore';
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
 import { MAJOR_PORTS, type PortLandmark } from "@/constants/ports";
@@ -19,6 +20,7 @@ if (!ION_TOKEN) {
 const cesiumViewer = ref<Cesium.Viewer | null>(null);
 const cesiumContainer = ref<HTMLElement | null>(null);
 const mapStore = useMapStore();
+const oceanStore = useOceanStore();
 
 const initCesium = () => {
   if (cesiumViewer.value) {
@@ -54,6 +56,7 @@ const initCesium = () => {
 
 onMounted(() => {
   initCesium();
+  oceanStore.init();
 });
 
 // 컴포넌트가 소멸되기 직전에 호출 (메모리 누수 방지를 위한 객체 제거)
