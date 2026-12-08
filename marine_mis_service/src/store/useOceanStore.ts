@@ -7,7 +7,7 @@ import type {OceanManifest} from "@/services/oceanDataService";
 export const useOceanStore = defineStore('ocean', () => {
     const manifest = ref<OceanManifest | null>(null);
     // 선택된 날의 번호 (manifest.dates 의 index). 날짜 문자열은 manifest.dates[selectedIndex] 로 얻는다
-    const selectedIndex = ref<number | null>(null);
+    const selectedIndex = ref<number | undefined>(undefined);
 
     const init = async () => {
         try {

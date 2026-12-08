@@ -137,7 +137,11 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
       </button>
     </div>
     <!-- 하단 시간 조정 바 -->
-    <TimeSlider />
+    <TimeSlider
+        v-if="oceanStore.manifest"
+        :dates="oceanStore.manifest.dates"
+      v-model="oceanStore.selectedIndex"
+    />
     <!-- 조위관측소 상세 모달 -->
     <ObsDetailModal />
   </main>
