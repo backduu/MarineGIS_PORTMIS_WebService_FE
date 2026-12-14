@@ -103,8 +103,8 @@ onBeforeUnmount(stopTimer);
     <!-- 상단 네온 라인 -->
     <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-neon-cyan via-neon-pink to-transparent"></div>
 
-    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden" role="progressbar" aria-label="데이터 불러오는 중">
-      <div class="loading-bar h-full w-1/3 bg-gradient-to-r from-transparent via-neon-cyan to-transparent"></div>
+    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-neon-cyan/15" role="progressbar" aria-label="데이터 불러오는 중">
+      <div class="loading-bar h-full w-2/5 bg-gradient-to-r from-neon-pink via-neon-cyan to-transparent"></div>
     </div>
 
     <div class="flex items-center gap-3">
@@ -165,6 +165,7 @@ onBeforeUnmount(stopTimer);
 /* 로딩 막대 */
 .loading-track {
   opacity: 0;
+  box-shadow: 0 0 8px #00f0ff99, 0 0 3px #c2306f99; /* 막대 둘레의 네온 빛 (자신의 그림자라 overflow 에 잘리지 않음) */
   animation: loading-show 0s linear 0.3s forwards;
 }
 .loading-bar {
@@ -175,7 +176,7 @@ onBeforeUnmount(stopTimer);
 }
 @keyframes loading-sweep {
   from { transform: translateX(-100%); }
-  to { transform: translateX(300%); }
+  to { transform: translateX(250%); }
 }
 
 /* 컨트롤 버튼 */
