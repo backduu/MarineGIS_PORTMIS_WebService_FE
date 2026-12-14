@@ -2,10 +2,11 @@
 /**
  * MapBody.vue: CesiumJS를 사용하여 3D 디지털 트윈 지도를 표시하고 관리하는 컴포넌트입니다.
  */
-import { onMounted, ref, onBeforeUnmount } from 'vue';
+import { onMounted, ref, onBeforeUnmount, watch } from 'vue';
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
+import { frameToPixels } from '@/utils/oceanColor';
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
 import { MAJOR_PORTS, type PortLandmark } from "@/constants/ports";
@@ -53,6 +54,67 @@ const initCesium = () => {
     });
   }
 };
+
+// ── 수온 레이어
+// 지금 지도에 올라가 있는 수온 그림. Vue 가 감시할 필요가 없어서 ref 가 아닌 일반 변수로 둔다.
+let sstLayer: Cesium.ImageryLayer | undefined;
+// 그림 만드는 중에 날짜가 또 바뀌었는지 확인하기 위한 번호표 (오래된 요청 무시용)
+let drawCount = 0;
+
+// 옛 레이어를 파괴(destroy)하기까지 기다리는 시간(ms)
+const LAYER_DESTROY_DELAY_MS = 3000;
+
+// 레이어를 지도에서 빼되, 파괴는 잠시 뒤로 미룬다.
+// 바로 파괴하면 아직 로딩 중인 지구 타일이 그 레이어를 참조하고 있어서
+// "This object was destroyed" 오류로 렌더링이 멈춘다. (날짜를 빠르게 넘길 때 발생)
+const removeLayerSafely = (viewer: Cesium.Viewer, layer: Cesium.ImageryLayer) => {
+  viewer.imageryLayers.remove(layer, false);
+  setTimeout(() => {
+    if (!layer.isDestroyed()) layer.destroy();
+  }, LAYER_DESTROY_DELAY_MS);
+};
+
+const drawSst = async (frame: Int16Array) => {
+  const viewer = cesiumViewer.value;
+  const manifest = oceanStore.manifest;
+  if (!viewer || !manifest) return;
+
+  const myCount = ++drawCount;
+  const { nx, ny } = manifest.grid;
+
+  // 픽셀 버퍼 → 캔버스 → 이미지 주소
+  const pixels = frameToPixels(frame, manifest.grid, manifest.encoding);
+  const canvas = document.createElement('canvas');
+  canvas.width = nx;
+  canvas.height = ny;
+  // 붓(2D 컨텍스트)을 얻어서 픽셀 버퍼를 한 번에 캔버스에 찍는다.
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.putImageData(new ImageData(pixels, nx, ny), 0, 0);
+
+  // 이 그림이 덮을 영역. 칸의 "중심"(lon0/lat0)이 아니라 칸의 "가장자리"(bounds)를 쓴다.
+  // 인자 순서: 서, 남, 동, 북
+  const { west, south, east, north } = manifest.bounds;
+  const rectangle = Cesium.Rectangle.fromDegrees(west, south, east, north);
+
+  // 이미지를 "한 장짜리 타일"로 만든다. (이미지 로딩을 기다리므로 await)
+  const provider = await Cesium.SingleTileImageryProvider.fromUrl(canvas.toDataURL(), { rectangle });
+
+  // 기다리는 사이 더 새로운 요청이 시작됐다면, 이 그림은 이미 낡았으니 버린다.
+  if (myCount !== drawCount) return;
+
+  // 새 레이어를 먼저 올리고 옛 레이어를 지운다. (반대로 하면 그 사이에 지도가 깜빡인다)
+  // (add 는 아무것도 돌려주지 않으므로, 레이어를 먼저 변수로 만들어 둔다)
+  const newLayer = new Cesium.ImageryLayer(provider);
+  viewer.imageryLayers.add(newLayer);
+  if (sstLayer) removeLayerSafely(viewer, sstLayer);
+  sstLayer = newLayer;
+};
+
+// 날짜가 바뀌어 새 frame 이 도착할 때마다 다시 그린다.
+watch(() => oceanStore.frame, (frame) => {
+  if (frame) drawSst(frame);
+});
 
 onMounted(() => {
   initCesium();
