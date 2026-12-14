@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, watch } from 'vue'; // [수정 4] watch 추�
 
 const props = defineProps<{
   dates?: string[];
+  loading?: boolean; // 데이터를 받아오는 중이면 true
 }>();
 
 const index = defineModel<number | undefined>();
@@ -97,9 +98,14 @@ onBeforeUnmount(stopTimer);
 <template>
   <section
     class="absolute bottom-4 left-[18rem] right-6 mx-auto max-w-xl z-10 bg-cy-panel/85 backdrop-blur border border-neon-cyan/50 glow-cyan font-mono-cyber text-neon-cyan/80 px-3 py-2 select-none"
+    :aria-busy="loading ? 'true' : 'false'"
   >
     <!-- 상단 네온 라인 -->
     <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-neon-cyan via-neon-pink to-transparent"></div>
+
+    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden" role="progressbar" aria-label="데이터 불러오는 중">
+      <div class="loading-bar h-full w-1/3 bg-gradient-to-r from-transparent via-neon-cyan to-transparent"></div>
+    </div>
 
     <div class="flex items-center gap-3">
       <!-- 컨트롤 버튼 -->
@@ -156,6 +162,22 @@ onBeforeUnmount(stopTimer);
 </template>
 
 <style scoped>
+/* 로딩 막대 */
+.loading-track {
+  opacity: 0;
+  animation: loading-show 0s linear 0.3s forwards;
+}
+.loading-bar {
+  animation: loading-sweep 1.1s ease-in-out infinite;
+}
+@keyframes loading-show {
+  to { opacity: 1; }
+}
+@keyframes loading-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
 /* 컨트롤 버튼 */
 .ctrl-btn {
   display: flex;
