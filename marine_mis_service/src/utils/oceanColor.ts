@@ -51,6 +51,46 @@ export function sstToColor(celsius: number | null): RGBA {
     return [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), WATER_ALPHA];
 }
 
+/** 변화량 색 기준 구간(°C). 이 밖의 값은 양 끝 색으로 고정(clamp). */
+export const DELTA_RANGE = 1.5;
+
+/**
+ * 변화량 팔레트: 식음 → 변화 없음 → 따뜻해짐. 5색이 같은 간격(t = 0, 0.25, 0.5, 0.75, 1)에 놓인다.
+ * 네 번째 숫자는 불투명도. 가운데(변화 없음)는 거의 투명하게 해서,
+ * 변화가 없는 바다는 아래 지도가 비치고 "변한 곳"만 눈에 띄게 한다.
+ */
+const DELTA_STOPS: RGBA[] = [
+    [30, 60, 220, 220],    // -1.5 이하: 진한 파랑
+    [110, 170, 255, 190],  // -0.75    : 연한 파랑
+    [235, 235, 235, 60],   //  0       : 밝은 회색, 거의 투명
+    [255, 170, 110, 190],  // +0.75    : 연한 주황
+    [220, 40, 40, 220],    // +1.5 이상: 진한 빨강
+];
+
+/**
+ * 하루 사이 수온 변화량(°C)을 색으로 바꾼다. (오늘 − 어제)
+ * @param delta 변화량(°C). 양수 = 따뜻해짐. 육지(값 없음)는 null
+ */
+export function deltaToColor(delta: number | null): RGBA {
+    if (delta === null) return [0, 0, 0, 0];
+
+    // -DELTA_RANGE ~ +DELTA_RANGE 를 0 ~ 1 로 바꾸고 범위 밖은 잘라낸다. (0 → 0.5)
+    const t = Math.min(1, Math.max(0, (delta + DELTA_RANGE) / (2 * DELTA_RANGE)));
+
+    // 어느 두 색 사이(i ~ i+1)인지, 그 구간 안에서 얼마나 갔는지(f)
+    const scaled = t * (DELTA_STOPS.length - 1);
+    const i = Math.min(Math.floor(scaled), DELTA_STOPS.length - 2);
+    const f = scaled - i;
+
+    const from = DELTA_STOPS[i];
+    const to = DELTA_STOPS[i + 1];
+    if (!from || !to) return [0, 0, 0, 0];
+
+    // 네 채널(R, G, B, 불투명도)을 모두 같은 비율로 섞는다.
+    const mix = (a: number, b: number) => Math.round(a + (b - a) * f);
+    return [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), mix(from[3], to[3])];
+}
+
 /**
  * 하루치 수온 배열(frame)을 캔버스용 픽셀 버퍼로 바꾼다.
  * 결과는 [R,G,B,A, R,G,B,A, ...] 한 줄이고 길이는 nx * ny * 4.
@@ -64,6 +104,7 @@ export function frameToPixels(
     frame: Int16Array,
     grid: OceanManifest['grid'],
     enc: OceanManifest['encoding'],
+    colorOf: (celsius: number | null) => RGBA = sstToColor, // 수온이면 sstToColor, 변화량이면 deltaToColor
 ): Uint8ClampedArray<ArrayBuffer> {
     const {nx, ny} = grid;
     const pixels = new Uint8ClampedArray(nx * ny * 4);
@@ -78,7 +119,7 @@ export function frameToPixels(
             if (raw === undefined) continue; // frame 이 짧을 때
 
             // 정수(°C×100) → °C 또는 null(육지) → 색
-            const [r, g, b, a] = sstToColor(toValue(raw, enc));
+            const [r, g, b, a] = colorOf(toValue(raw, enc));
 
             // pixels 에 쓸 칸: 한 픽셀당 숫자 4개 (한 칸의 크기가 4임)
             const p = (canvasRow * nx + col) * 4;
