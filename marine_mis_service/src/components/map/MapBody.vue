@@ -2,12 +2,15 @@
 /**
  * MapBody.vue: CesiumJS를 사용하여 3D 디지털 트윈 지도를 표시하고 관리하는 컴포넌트입니다.
  */
-import { onMounted, ref, onBeforeUnmount, watch } from 'vue';
+import { onMounted, ref, computed, onBeforeUnmount, watch } from 'vue';
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
 import { frameToPixels, smoothUpscale } from '@/utils/oceanColor';
 import { deltaContourImage } from '@/utils/oceanContour';
+import { sampleAt, type SampleResult } from '@/utils/oceanSample';
+import { toValue } from '@/services/oceanDataService';
+import ClickCard from "@/components/map/ClickCard.vue";
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
 import OceanPanel from "@/components/map/OceanPanel.vue";
@@ -31,6 +34,14 @@ const initCesium = () => {
     cesiumViewer.value = null;
   }
   oceanEntity = undefined;
+  clickHandler?.destroy();
+  clickHandler = undefined;
+  stopTracking?.();
+  stopTracking = undefined;
+  clickMarker = undefined; // viewer 와 함께 사라졌다
+  clickPoint = undefined;
+  clicked.value = null;
+  anchor.value = null;
 
   if (cesiumContainer.value) {
     cesiumViewer.value = new Cesium.Viewer(cesiumContainer.value, {
@@ -50,6 +61,7 @@ const initCesium = () => {
     });
 
     addLandmarks(cesiumViewer.value);
+    setupClick(cesiumViewer.value);
 
     // 한국 좌표로 초기 카메라 설정 (Cesium은 라디안 단위 사용)
     cesiumViewer.value.camera.setView({
@@ -129,23 +141,141 @@ const clearSst = () => {
   if (oceanEntity) oceanEntity.show = false;
 };
 
+// ── 지도를 클릭하면 그 지점의 수온을 구한다
+// 클릭 이벤트를 받는 감시자. 직접 만든 것이라 viewer.destroy() 가 치워 주지 않으므로 우리가 destroy 해야 한다.
+let clickHandler: Cesium.ScreenSpaceEventHandler | undefined;
+
+// 클릭 지점을 지도 위에 표시하는 작은 점
+let clickMarker: Cesium.Entity | undefined;
+// 클릭한 지구 위의 점(3D). 카드를 이 점에 붙이려고 매 프레임 화면 위치로 바꾼다.
+let clickPoint: Cesium.Cartesian3 | undefined;
+// 카드 위치 추적(scene.preRender 구독)을 멈추는 함수
+let stopTracking: (() => void) | undefined;
+
+// 마지막으로 클릭한 "위치"만 저장한다. 아직 클릭 전이거나 닫았으면 null.
+// 수온 값은 저장하지 않고 아래 computed 로 그때그때 구한다 → 날짜를 바꾸면 카드 값도 따라 바뀐다.
+const clicked = ref<{ lon: number; lat: number } | null>(null);
+
+// 카드를 붙일 화면 위치(지도 영역 안의 픽셀). 점이 지구 뒤편에 가려지면 null → 카드를 숨긴다.
+const anchor = ref<{ x: number; y: number; w: number } | null>(null);
+
+// 클릭 지점의 수온. 값을 못 구하면 null (격자 밖, 먼 육지)
+const clickedSample = computed<SampleResult | null>(() => {
+  const manifest = oceanStore.manifest;
+  const frame = oceanStore.frame;
+  const point = clicked.value;
+  if (!manifest || !frame || !point) return null;
+  return sampleAt(frame, point.lon, point.lat, manifest.grid, manifest.encoding);
+});
+
+// 같은 칸의 전일 대비(°C). 첫날이거나 값이 없으면 null
+const clickedDelta = computed<number | null>(() => {
+  const manifest = oceanStore.manifest;
+  const delta = oceanStore.deltaFrame;
+  const sample = clickedSample.value;
+  if (!manifest || !delta || !sample) return null;
+  return toValue(delta[sample.row * manifest.grid.nx + sample.col]!, manifest.encoding);
+});
+
+// 클릭 지점에 작은 점을 찍는다. 이미 있으면 위치만 옮긴다.
+const showMarker = (viewer: Cesium.Viewer, point: Cesium.Cartesian3) => {
+  if (!clickMarker) {
+    clickMarker = viewer.entities.add({
+      position: point,
+      point: {
+        pixelSize: 9,
+        color: Cesium.Color.fromCssColorString('#67e8f9'),
+        outlineColor: Cesium.Color.WHITE,
+        outlineWidth: 2,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY, // 지형에 가려도 보이게
+      },
+    });
+  } else {
+    clickMarker.position = new Cesium.ConstantPositionProperty(point);
+    clickMarker.show = true;
+  }
+};
+
+const closeCard = () => {
+  clicked.value = null;
+  clickPoint = undefined;
+  if (clickMarker) clickMarker.show = false;
+};
+
+const setupClick = (viewer: Cesium.Viewer) => {
+  clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+
+  // click.position 은 "화면 위 픽셀 좌표" (Cartesian2: x, y). 아직 경도·위도가 아니다.
+  clickHandler.setInputAction((click: { position: Cesium.Cartesian2 }) => {
+    const manifest = oceanStore.manifest;
+    const frame = oceanStore.frame;
+    if (!manifest || !frame) return; // 데이터가 아직 안 왔으면 할 일이 없다
+
+    //   지구 바깥(하늘, 우주)을 클릭하면 undefined 가 나온다. 그때는 그냥 return
+    const point = viewer.camera.pickEllipsoid(click.position, viewer.scene.globe.ellipsoid);
+    if(point === undefined) return;
+
+    //  라디안으로 변경
+    const cartographic = Cesium.Cartographic.fromCartesian(point);
+    const lon = Cesium.Math.toDegrees(cartographic.longitude);
+    const lat = Cesium.Math.toDegrees(cartographic.latitude);
+
+    // 위치만 저장하면 수온·전일 대비는 clickedSample / clickedDelta 가 알아서 구한다.
+    clicked.value = { lon, lat };
+    clickPoint = point;
+    showMarker(viewer, point);
+  }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+  // 카드를 클릭한 점에 붙여 둔다. 지구를 돌리거나 확대하면 점의 화면 위치가 달라지므로
+  // 화면을 그리기 직전(preRender)마다 "3D 점 → 화면 픽셀"을 다시 계산한다.
+  const toCamera = new Cesium.Cartesian3(); // 매 프레임 새로 만들지 않으려고 재사용하는 임시 벡터
+  stopTracking = viewer.scene.preRender.addEventListener(() => {
+    if (!clickPoint) {
+      if (anchor.value) anchor.value = null;
+      return;
+    }
+    // 점이 지구 뒤편에 가려졌는지 확인한다. 지구는 볼록하므로
+    // "점에서 카메라로 향하는 방향"이 "그 점의 위쪽(수직 방향)"과 같은 쪽이면(내적 > 0) 보이는 점이다.
+    const up = Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(clickPoint);
+    Cesium.Cartesian3.subtract(viewer.camera.positionWC, clickPoint, toCamera);
+    const visible = Cesium.Cartesian3.dot(up, toCamera) > 0;
+    const pixel = visible ? viewer.scene.cartesianToCanvasCoordinates(clickPoint) : undefined;
+    if (!pixel) {
+      if (anchor.value) anchor.value = null;
+      return;
+    }
+    // 같은 자리면 값을 바꾸지 않는다. (매 프레임 새 객체를 넣으면 Vue 가 매번 화면을 다시 그린다)
+    const x = Math.round(pixel.x);
+    const y = Math.round(pixel.y);
+    const w = viewer.scene.canvas.clientWidth;
+    if (anchor.value?.x !== x || anchor.value?.y !== y || anchor.value?.w !== w) anchor.value = { x, y, w };
+  });
+};
+
+// 지금 상태에 맞는 수온(변화량) 그림을 지도에 그린다. 보여줄 데이터가 없으면 숨긴다.
+const redrawSst = () => {
+  const image = buildImage();
+  if (image) drawSst(image);
+  else clearSst();
+};
+
 // 새 frame 이 도착하거나, 보기 방식(수온/전일 대비)이 바뀔 때마다 다시 그린다.
 watch(
   [() => oceanStore.frame, () => oceanStore.deltaFrame, () => oceanStore.mode, () => oceanStore.deltaThreshold],
-  () => {
-    const image = buildImage();
-    if (image) drawSst(image);
-    else clearSst();
-  },
+  redrawSst,
 );
 
 onMounted(() => {
   initCesium();
   oceanStore.init();
+  // 다른 화면에 갔다가 돌아오면 store 에는 이미 frame 이 있어서 watch 가 울리지 않는다. 한 번 직접 그려 준다.
+  redrawSst();
 });
 
 // 컴포넌트가 소멸되기 직전에 호출 (메모리 누수 방지를 위한 객체 제거)
 onBeforeUnmount(() => {
+  clickHandler?.destroy();
+  stopTracking?.();
   if (cesiumViewer.value) {
     cesiumViewer.value.destroy();
   }
@@ -221,6 +351,19 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
         한국 해역 보기
       </button>
     </div>
+
+    <!-- 클릭한 지점 옆에 붙는 수온 카드 -->
+    <ClickCard
+      v-if="clicked && anchor"
+      :lon="clicked.lon"
+      :lat="clicked.lat"
+      :sample="clickedSample"
+      :delta="clickedDelta"
+      :x="anchor.x"
+      :y="anchor.y"
+      :bounds-w="anchor.w"
+      @close="closeCard"
+    />
 
     <!-- 좌상단 패널: 보기 방식 선택 + 범례 -->
     <OceanPanel />
