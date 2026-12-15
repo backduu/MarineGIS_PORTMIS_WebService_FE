@@ -6,7 +6,8 @@ import { onMounted, ref, onBeforeUnmount, watch } from 'vue';
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
-import { frameToPixels, sstToColor, deltaToColor, type RGBA } from '@/utils/oceanColor';
+import { frameToPixels, smoothUpscale } from '@/utils/oceanColor';
+import { deltaContourImage } from '@/utils/oceanContour';
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
 import OceanPanel from "@/components/map/OceanPanel.vue";
@@ -29,6 +30,7 @@ const initCesium = () => {
     cesiumViewer.value.destroy();
     cesiumViewer.value = null;
   }
+  oceanEntity = undefined;
 
   if (cesiumContainer.value) {
     cesiumViewer.value = new Cesium.Viewer(cesiumContainer.value, {
@@ -57,79 +59,82 @@ const initCesium = () => {
 };
 
 // ── 수온 레이어
-// 지금 지도에 올라가 있는 수온 그림. Vue 가 감시할 필요가 없어서 ref 가 아닌 일반 변수로 둔다.
-let sstLayer: Cesium.ImageryLayer | undefined;
-// 그림 만드는 중에 날짜가 또 바뀌었는지 확인하기 위한 번호표 (오래된 요청 무시용)
-let drawCount = 0;
+// 지금 지도에 올라가 있는 수온 그림 (지도 위에 깔린 직사각형). Vue 가 감시할 필요가 없어서 ref 가 아닌 일반 변수로 둔다.
+// 그림이 바뀔 때마다 새 레이어를 만들어 끼우고 빼는 방식은 쓰지 않는다:
+// 지구 타일이 빠진 레이어의 그림을 계속 붙들고 있어서, 옛 그림이 유령처럼 남아 겹쳐 보이기 때문이다.
+// 대신 직사각형 하나를 두고 그 안의 그림(재질)만 바꿔 끼운다.
+let oceanEntity: Cesium.Entity | undefined;
 
-// 옛 레이어를 파괴(destroy)하기까지 기다리는 시간(ms)
-const LAYER_DESTROY_DELAY_MS = 3000;
+// 수온 그림을 몇 배로 키워서 올릴지 (해안선을 부드럽게 하기 위함)
+const UPSCALE = 4;
+// 전일 대비(윤곽 영역)는 경계선을 곡선으로 그려야 해서 더 촘촘하게 만든다.
+const DELTA_UPSCALE = 8;
 
-// 레이어를 지도에서 빼되, 파괴는 잠시 뒤로 미룬다.
-// 바로 파괴하면 아직 로딩 중인 지구 타일이 그 레이어를 참조하고 있어서
-// "This object was destroyed" 오류로 렌더링이 멈춘다. (날짜를 빠르게 넘길 때 발생)
-const removeLayerSafely = (viewer: Cesium.Viewer, layer: Cesium.ImageryLayer) => {
-  viewer.imageryLayers.remove(layer, false);
-  setTimeout(() => {
-    if (!layer.isDestroyed()) layer.destroy();
-  }, LAYER_DESTROY_DELAY_MS);
+// 지금 보기 방식(수온 / 전일 대비)에 맞는 이미지를 만든다. 보여줄 데이터가 없으면 undefined.
+const buildImage = () => {
+  const manifest = oceanStore.manifest;
+  if (!manifest) return undefined;
+  const { grid, encoding } = manifest;
+
+  if (oceanStore.mode === 'delta') {
+    const delta = oceanStore.deltaFrame;
+    if (!delta) return undefined;
+    // 변화량: 기준 이상 변한 곳만 부드러운 윤곽 영역으로
+    return deltaContourImage(delta, grid, encoding, oceanStore.deltaThreshold, DELTA_UPSCALE);
+  }
+
+  const frame = oceanStore.frame;
+  if (!frame) return undefined;
+  // 수온: 칸마다 색을 칠하고, 한 칸이 9km 라서 계단처럼 보이는 해안선은 4배로 키우며 매끈하게 한다.
+  const pixels = frameToPixels(frame, grid, encoding);
+  return smoothUpscale(pixels, grid.nx, grid.ny, UPSCALE);
 };
 
-// colorOf: 값을 색으로 바꾸는 함수. 수온이면 sstToColor, 변화량이면 deltaToColor
-const drawSst = async (frame: Int16Array, colorOf: (v: number | null) => RGBA = sstToColor) => {
+const drawSst = (image: { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number }) => {
   const viewer = cesiumViewer.value;
   const manifest = oceanStore.manifest;
   if (!viewer || !manifest) return;
 
-  const myCount = ++drawCount;
-  const { nx, ny } = manifest.grid;
-
-  // 픽셀 버퍼 → 캔버스 → 이미지 주소
-  const pixels = frameToPixels(frame, manifest.grid, manifest.encoding, colorOf);
+  // 픽셀 버퍼 → 캔버스
   const canvas = document.createElement('canvas');
-  canvas.width = nx;
-  canvas.height = ny;
+  canvas.width = image.width;
+  canvas.height = image.height;
   // 붓(2D 컨텍스트)을 얻어서 픽셀 버퍼를 한 번에 캔버스에 찍는다.
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-  ctx.putImageData(new ImageData(pixels, nx, ny), 0, 0);
+  ctx.putImageData(new ImageData(image.data, image.width, image.height), 0, 0);
 
-  // 이 그림이 덮을 영역. 칸의 "중심"(lon0/lat0)이 아니라 칸의 "가장자리"(bounds)를 쓴다.
-  // 인자 순서: 서, 남, 동, 북
-  const { west, south, east, north } = manifest.bounds;
-  const rectangle = Cesium.Rectangle.fromDegrees(west, south, east, north);
-
-  // 이미지를 "한 장짜리 타일"로 만든다. (이미지 로딩을 기다리므로 await)
-  const provider = await Cesium.SingleTileImageryProvider.fromUrl(canvas.toDataURL(), { rectangle });
-
-  // 기다리는 사이 더 새로운 요청이 시작됐다면, 이 그림은 이미 낡았으니 버린다.
-  if (myCount !== drawCount) return;
-
-  // 새 레이어를 먼저 올리고 옛 레이어를 지운다. (반대로 하면 그 사이에 지도가 깜빡인다)
-  // (add 는 아무것도 돌려주지 않으므로, 레이어를 먼저 변수로 만들어 둔다)
-  const newLayer = new Cesium.ImageryLayer(provider);
-  viewer.imageryLayers.add(newLayer);
-  if (sstLayer) removeLayerSafely(viewer, sstLayer);
-  sstLayer = newLayer;
+  if (!oceanEntity) {
+    // 이 그림이 덮을 영역. 칸의 "중심"(lon0/lat0)이 아니라 칸의 "가장자리"(bounds)를 쓴다.
+    // 인자 순서: 서, 남, 동, 북
+    const { west, south, east, north } = manifest.bounds;
+    oceanEntity = viewer.entities.add({
+      rectangle: {
+        coordinates: Cesium.Rectangle.fromDegrees(west, south, east, north),
+        material: new Cesium.ImageMaterialProperty({ image: canvas, transparent: true }),
+      },
+    });
+  } else {
+    // 이미 있는 직사각형은 그림만 바꿔 끼운다.
+    const material = oceanEntity.rectangle?.material;
+    if (material instanceof Cesium.ImageMaterialProperty) {
+      material.image = new Cesium.ConstantProperty(canvas);
+    }
+    oceanEntity.show = true;
+  }
 };
 
-// 지도 위의 수온(변화량) 그림을 지운다. 보여줄 데이터가 없을 때 쓴다. (예: 첫날의 전일 대비)
+// 지도 위의 수온(변화량) 그림을 숨긴다. 보여줄 데이터가 없을 때 쓴다.
 const clearSst = () => {
-  drawCount++; // 그리는 중이던 요청이 있다면 그것도 무효로 만든다
-  const viewer = cesiumViewer.value;
-  if (viewer && sstLayer) {
-    removeLayerSafely(viewer, sstLayer);
-    sstLayer = undefined;
-  }
+  if (oceanEntity) oceanEntity.show = false;
 };
 
 // 새 frame 이 도착하거나, 보기 방식(수온/전일 대비)이 바뀔 때마다 다시 그린다.
 watch(
-  [() => oceanStore.frame, () => oceanStore.deltaFrame, () => oceanStore.mode],
+  [() => oceanStore.frame, () => oceanStore.deltaFrame, () => oceanStore.mode, () => oceanStore.deltaThreshold],
   () => {
-    const isDelta = oceanStore.mode === 'delta';
-    const data = isDelta ? oceanStore.deltaFrame : oceanStore.frame;
-    if (data) drawSst(data, isDelta ? deltaToColor : sstToColor);
+    const image = buildImage();
+    if (image) drawSst(image);
     else clearSst();
   },
 );

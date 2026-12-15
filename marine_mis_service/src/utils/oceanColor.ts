@@ -56,13 +56,13 @@ export const DELTA_RANGE = 1.5;
 
 /**
  * 변화량 팔레트: 식음 → 변화 없음 → 따뜻해짐. 5색이 같은 간격(t = 0, 0.25, 0.5, 0.75, 1)에 놓인다.
- * 네 번째 숫자는 불투명도. 가운데(변화 없음)는 거의 투명하게 해서,
- * 변화가 없는 바다는 아래 지도가 비치고 "변한 곳"만 눈에 띄게 한다.
+ * 네 번째 숫자는 불투명도. 가운데(변화 없음)는 양 끝보다 투명하게 해서,
+ * 변화가 없는 바다는 아래 지도가 비치고 "변한 곳"이 더 눈에 띄게 한다.
  */
 const DELTA_STOPS: RGBA[] = [
     [30, 60, 220, 220],    // -1.5 이하: 진한 파랑
     [110, 170, 255, 190],  // -0.75    : 연한 파랑
-    [235, 235, 235, 60],   //  0       : 밝은 회색, 거의 투명
+    [225, 232, 242, 130],  //  0       : 밝은 회색, 반투명 (너무 투명하면 밑의 위성 사진 타일 경계가 비침)
     [255, 170, 110, 190],  // +0.75    : 연한 주황
     [220, 40, 40, 220],    // +1.5 이상: 진한 빨강
 ];
@@ -89,6 +89,96 @@ export function deltaToColor(delta: number | null): RGBA {
     // 네 채널(R, G, B, 불투명도)을 모두 같은 비율로 섞는다.
     const mix = (a: number, b: number) => Math.round(a + (b - a) * f);
     return [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), mix(from[3], to[3])];
+}
+
+/**
+ * 픽셀 버퍼(frameToPixels 의 결과)를 scale 배로 키우되, 바다/육지 경계를 매끈하게 만든다.
+ * 한 칸이 약 9km 라서 그대로 늘리면 해안선이 계단처럼 보이고, 육지 쪽 "검정+투명" 이 바다 색과 섞여
+ * 해안에 어두운 테두리가 생긴다. 이를 두 가지로 막는다.
+ *   1) 육지 칸에 이웃한 바다 색을 번져 채운다 (불투명도는 그대로 0). → 섞여도 어두워지지 않음
+ *   2) 색은 부드럽게 늘리고, "바다인 정도"(0~1)를 따로 늘려서 0.5 근처를 경계로 깎는다. → 해안선이 둥글어짐
+ * 새로 만들어 내는 데이터는 없다. 같은 값을 보기 좋게 그리는 것뿐이다.
+ *
+ * @param pixels  [R,G,B,A,...] 길이 nx*ny*4, 불투명도 0 인 칸 = 육지
+ */
+export function smoothUpscale(
+    pixels: Uint8ClampedArray,
+    nx: number,
+    ny: number,
+    scale = 4,
+): { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number } {
+    const cells = nx * ny;
+
+    // 1) 바다 여부(0/1)와, 육지 칸의 색을 이웃 바다 색으로 채운 복사본
+    const sea = new Float32Array(cells);
+    const filled = new Float32Array(cells * 4);
+    for (let i = 0; i < cells; i++) {
+        const isSea = (pixels[i * 4 + 3] ?? 0) > 0;
+        sea[i] = isSea ? 1 : 0;
+        for (let c = 0; c < 4; c++) filled[i * 4 + c] = pixels[i * 4 + c] ?? 0;
+    }
+    for (let y = 0; y < ny; y++) {
+        for (let x = 0; x < nx; x++) {
+            const i = y * nx + x;
+            if (sea[i] === 1) continue;
+            // 이웃 8칸 중 바다인 칸의 색을 평균 낸다.
+            let r = 0, g = 0, b = 0, a = 0, n = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    const xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) continue;
+                    const j = yy * nx + xx;
+                    if (sea[j] !== 1) continue;
+                    r += pixels[j * 4] ?? 0; g += pixels[j * 4 + 1] ?? 0;
+                    b += pixels[j * 4 + 2] ?? 0; a += pixels[j * 4 + 3] ?? 0;
+                    n++;
+                }
+            }
+            if (n > 0) {
+                filled[i * 4] = r / n; filled[i * 4 + 1] = g / n;
+                filled[i * 4 + 2] = b / n; filled[i * 4 + 3] = a / n;
+            }
+        }
+    }
+
+    // 2) scale 배로 키우며 두 칸 사이를 부드럽게 섞는다 (쌍선형 보간)
+    const width = nx * scale;
+    const height = ny * scale;
+    const out = new Uint8ClampedArray(width * height * 4);
+    const smoothstep = (lo: number, hi: number, v: number) => {
+        const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+        return t * t * (3 - 2 * t);
+    };
+
+    for (let Y = 0; Y < height; Y++) {
+        // 출력 픽셀 중심이 원본에서 어디인지 (칸 중심이 정수가 되도록 -0.5)
+        const v = Math.min(ny - 1, Math.max(0, (Y + 0.5) / scale - 0.5));
+        const y0 = Math.floor(v), y1 = Math.min(ny - 1, y0 + 1), fy = v - y0;
+
+        for (let X = 0; X < width; X++) {
+            const u = Math.min(nx - 1, Math.max(0, (X + 0.5) / scale - 0.5));
+            const x0 = Math.floor(u), x1 = Math.min(nx - 1, x0 + 1), fx = u - x0;
+
+            // 네 이웃 칸과 가중치
+            const i00 = y0 * nx + x0, i10 = y0 * nx + x1, i01 = y1 * nx + x0, i11 = y1 * nx + x1;
+            const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+
+            // "바다인 정도" 를 같은 방식으로 섞은 뒤, 0.5 근처에서 경계를 깎는다.
+            const seaness = sea[i00]! * w00 + sea[i10]! * w10 + sea[i01]! * w01 + sea[i11]! * w11;
+            const coverage = smoothstep(0.3, 0.7, seaness);
+
+            const o = (Y * width + X) * 4;
+            for (let c = 0; c < 3; c++) {
+                out[o + c] = filled[i00 * 4 + c]! * w00 + filled[i10 * 4 + c]! * w10
+                    + filled[i01 * 4 + c]! * w01 + filled[i11 * 4 + c]! * w11;
+            }
+            const alpha = filled[i00 * 4 + 3]! * w00 + filled[i10 * 4 + 3]! * w10
+                + filled[i01 * 4 + 3]! * w01 + filled[i11 * 4 + 3]! * w11;
+            out[o + 3] = alpha * coverage;
+        }
+    }
+
+    return { data: out, width, height };
 }
 
 /**

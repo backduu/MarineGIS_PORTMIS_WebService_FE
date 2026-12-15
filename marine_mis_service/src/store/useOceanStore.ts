@@ -25,6 +25,9 @@ export const useOceanStore = defineStore('ocean', () => {
     // 지도에 보여줄 내용
     const mode = ref<'sst' | 'delta'>('sst');
 
+    // 전일 대비에서 "변한 곳"으로 칠할 최소 변화량(°C). 이보다 작은 변화는 칠하지 않는다.
+    const deltaThreshold = ref(0.5);
+
     const previousDate = computed(() => {
         if(selectedIndex.value === undefined || selectedIndex.value === 0) return undefined;
 
@@ -103,6 +106,7 @@ export const useOceanStore = defineStore('ocean', () => {
         frame,
         deltaFrame,
         mode,
+        deltaThreshold,
         isLoadingFrame,
         init
     };

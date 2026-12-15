@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* 어두운 바다 느낌의 차분한 테마 (이름은 예전 네온 테마 그대로 두고 값만 부드럽게 바꿨다) */
+/* 어두운 바다 느낌의 차분한 테마 */
 @theme {
     --color-cy-bg: #070b14;
     --color-cy-panel: #0d1424;

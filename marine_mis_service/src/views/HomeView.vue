@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import MapBody from '@/components/map/MapBody.vue';
-// 좌측 사이드바(Sidebar.vue)는 화면을 넓게 쓰기 위해 뺐다.
-// 메뉴 대신 지도 위의 작은 패널(OceanPanel)로 조작한다. (docs/map-first-interaction-design.md 7장 참고)
+
 </script>
 
 <template>
