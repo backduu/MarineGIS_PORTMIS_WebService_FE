@@ -6,7 +6,7 @@
 </script>
 
 <template>
-  <footer class="bg-cy-bg text-neon-cyan/60 font-mono-cyber h-10 flex items-center justify-center text-xs tracking-widest border-t border-neon-cyan/30">
+  <footer class="bg-cy-bg text-slate-500 h-7 flex items-center justify-center text-[10px] tracking-wide border-t border-white/5">
     &copy; 백두'S 블루 프로젝트 By CesiumJS 엔진. All rights reserved.
   </footer>
 </template>

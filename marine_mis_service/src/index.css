@@ -1,22 +1,23 @@
 @import "tailwindcss";
 
-/* 사펑 느낌 테마 */
+/* 어두운 바다 느낌의 차분한 테마 (이름은 예전 네온 테마 그대로 두고 값만 부드럽게 바꿨다) */
 @theme {
-    --color-cy-bg: #07060f;
-    --color-cy-panel: #0d0b1a;
-    --color-neon-cyan: #00f0ff;
+    --color-cy-bg: #070b14;
+    --color-cy-panel: #0d1424;
+    --color-neon-cyan: #67e8f9;
     --color-neon-pink: #c2306f;
     --color-neon-yellow: #fcee0a;
     --font-cyber: "Orbitron", sans-serif;
-    --font-mono-cyber: "Share Tech Mono", monospace;
+    /* 본문 글꼴. 한글이 깔끔한 Pretendard 를 우선 쓴다. (index.html 에서 불러옴) */
+    --font-mono-cyber: "Pretendard Variable", Pretendard, system-ui, "Malgun Gothic", sans-serif;
 }
 
-body { background: var(--color-cy-bg); font-family: var(--font-mono-cyber); }
+body { background: var(--color-cy-bg); font-family: var(--font-mono-cyber); -webkit-font-smoothing: antialiased; }
 
-/* 네온 글로우: text-shadow / box-shadow 둘 다 쓸 수 있게 */
-@utility glow-cyan { box-shadow: 0 0 8px #00f0ff88, inset 0 0 8px #00f0ff22; }
-@utility glow-pink { box-shadow: 0 0 6px #c2306f44, inset 0 0 6px #c2306f11; }
-@utility text-glow-cyan { text-shadow: 0 0 6px #00f0ff; }
+/* 은은한 빛: 번쩍이지 않고 테두리 주변만 살짝 */
+@utility glow-cyan { box-shadow: 0 0 0 1px #67e8f91a, 0 6px 24px #00000055; }
+@utility glow-pink { box-shadow: 0 0 0 1px #c2306f33, 0 4px 16px #00000044; }
+@utility text-glow-cyan { text-shadow: 0 0 10px #67e8f955; }
 
 /* 우상단·좌하단이 잘린 패널 */
 @utility cut-corners {

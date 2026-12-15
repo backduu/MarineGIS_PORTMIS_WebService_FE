@@ -97,14 +97,11 @@ onBeforeUnmount(stopTimer);
 
 <template>
   <section
-    class="absolute bottom-4 left-[18rem] right-6 mx-auto max-w-xl z-10 bg-cy-panel/85 backdrop-blur border border-neon-cyan/50 glow-cyan font-mono-cyber text-neon-cyan/80 px-3 py-2 select-none"
+    class="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(34rem,calc(100%-3rem))] z-10 overflow-hidden rounded-xl border border-white/10 bg-cy-panel/70 backdrop-blur-md shadow-lg shadow-black/30 text-slate-300 px-3 py-2.5 select-none"
     :aria-busy="loading ? 'true' : 'false'"
   >
-    <!-- 상단 네온 라인 -->
-    <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-neon-cyan via-neon-pink to-transparent"></div>
-
-    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-neon-cyan/15" role="progressbar" aria-label="데이터 불러오는 중">
-      <div class="loading-bar h-full w-2/5 bg-gradient-to-r from-neon-pink via-neon-cyan to-transparent"></div>
+    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-neon-cyan/10" role="progressbar" aria-label="데이터 불러오는 중">
+      <div class="loading-bar h-full w-2/5 bg-gradient-to-r from-transparent via-neon-cyan to-transparent"></div>
     </div>
 
     <div class="flex items-center gap-3">
@@ -117,7 +114,7 @@ onBeforeUnmount(stopTimer);
           class="ctrl-btn"
           aria-label="하루 전"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zM9.5 12 18 6v12z" /></svg>
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zM9.5 12 18 6v12z" /></svg>
         </button>
 
         <button
@@ -127,8 +124,8 @@ onBeforeUnmount(stopTimer);
           :class="{ 'ctrl-btn-active': playing }"
           :aria-label="playing ? '일시정지' : '재생'"
         >
-          <svg v-if="!playing" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-          <svg v-else class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
+          <svg v-if="!playing" class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+          <svg v-else class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
         </button>
 
         <button
@@ -138,12 +135,12 @@ onBeforeUnmount(stopTimer);
           class="ctrl-btn"
           aria-label="하루 후"
         >
-          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z" /></svg>
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18V6l8.5 6z" /></svg>
         </button>
       </div>
 
       <!-- 현재 날짜 -->
-      <span class="font-cyber text-xs font-bold tracking-wider text-neon-cyan text-glow-cyan whitespace-nowrap">{{ currentDate }}</span>
+      <span class="text-xs font-medium tabular-nums tracking-wide text-slate-100 whitespace-nowrap">{{ currentDate }}</span>
 
       <!-- 슬라이더 -->
       <input
@@ -165,7 +162,6 @@ onBeforeUnmount(stopTimer);
 /* 로딩 막대 */
 .loading-track {
   opacity: 0;
-  box-shadow: 0 0 8px #00f0ff99, 0 0 3px #c2306f99; /* 막대 둘레의 네온 빛 (자신의 그림자라 overflow 에 잘리지 않음) */
   animation: loading-show 0s linear 0.3s forwards;
 }
 .loading-bar {
@@ -184,35 +180,35 @@ onBeforeUnmount(stopTimer);
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 1.5rem;
-  width: 1.5rem;
-  border: 1px solid var(--color-neon-cyan, #00f0ff);
-  color: var(--color-neon-cyan, #00f0ff);
-  transition: all 0.2s;
+  height: 1.75rem;
+  width: 1.75rem;
+  border-radius: 0.5rem;
+  color: #cbd5e1;
+  transition: background 0.2s, color 0.2s;
 }
 .ctrl-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-neon-cyan, #00f0ff) 20%, transparent);
-  box-shadow: 0 0 6px #00f0ff55;
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
 }
 .ctrl-btn:disabled {
   opacity: 0.3;
   cursor: not-allowed;
 }
 .ctrl-btn-active {
-  border-color: var(--color-neon-pink, #c2306f);
-  color: var(--color-neon-pink, #c2306f);
-  background: color-mix(in srgb, var(--color-neon-pink, #c2306f) 20%, transparent);
+  background: color-mix(in srgb, var(--color-neon-cyan, #67e8f9) 18%, transparent);
+  color: var(--color-neon-cyan, #67e8f9);
 }
 
 /* 슬라이더 (진행된 구간은 시안, 남은 구간은 옅게) */
 .time-range {
   -webkit-appearance: none;
   appearance: none;
-  height: 6px;
+  height: 4px;
+  border-radius: 9999px;
   background: linear-gradient(
     to right,
-    var(--color-neon-cyan, #00f0ff) var(--progress, 0%),
-    color-mix(in srgb, var(--color-neon-cyan, #00f0ff) 20%, transparent) var(--progress, 0%)
+    var(--color-neon-cyan, #67e8f9) var(--progress, 0%),
+    rgb(255 255 255 / 0.12) var(--progress, 0%)
   );
   outline: none;
   cursor: pointer;
@@ -220,40 +216,42 @@ onBeforeUnmount(stopTimer);
 
 /* Chrome / Edge / Safari */
 .time-range::-webkit-slider-runnable-track {
-  height: 6px;
+  height: 4px;
   background: transparent;
 }
 .time-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 14px;
-  height: 22px;
-  margin-top: -8px; /* (트랙 6px - 손잡이 22px) / 2 */
-  background: var(--color-cy-bg, #07060f);
-  border: 2px solid var(--color-neon-pink, #c2306f);
-  box-shadow: 0 0 6px #c2306f88;
-  transition: box-shadow 0.2s;
+  height: 14px;
+  margin-top: -5px; /* (트랙 4px - 손잡이 14px) / 2 */
+  border-radius: 9999px;
+  background: #fff;
+  border: 3px solid var(--color-neon-cyan, #67e8f9);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.5);
+  transition: transform 0.15s;
 }
 .time-range:hover::-webkit-slider-thumb,
 .time-range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 10px #c2306fcc;
+  transform: scale(1.2);
 }
 
 /* Firefox */
 .time-range::-moz-range-track {
-  height: 6px;
-  background: color-mix(in srgb, var(--color-neon-cyan, #00f0ff) 20%, transparent);
+  height: 4px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.12);
 }
 .time-range::-moz-range-progress {
-  height: 6px;
-  background: var(--color-neon-cyan, #00f0ff);
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-neon-cyan, #67e8f9);
 }
 .time-range::-moz-range-thumb {
-  width: 10px;
-  height: 18px;
-  border-radius: 0;
-  background: var(--color-cy-bg, #07060f);
-  border: 2px solid var(--color-neon-pink, #c2306f);
-  box-shadow: 0 0 6px #c2306f88;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 3px solid var(--color-neon-cyan, #67e8f9);
 }
 </style>

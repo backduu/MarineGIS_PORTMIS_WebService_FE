@@ -6,9 +6,10 @@ import { onMounted, ref, onBeforeUnmount, watch } from 'vue';
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
-import { frameToPixels } from '@/utils/oceanColor';
+import { frameToPixels, sstToColor, deltaToColor, type RGBA } from '@/utils/oceanColor';
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
+import OceanPanel from "@/components/map/OceanPanel.vue";
 import { MAJOR_PORTS, type PortLandmark } from "@/constants/ports";
 
 const ION_TOKEN = import.meta.env.VITE_CESIUM_ACCESS_TOKEN as string | undefined;
@@ -74,7 +75,8 @@ const removeLayerSafely = (viewer: Cesium.Viewer, layer: Cesium.ImageryLayer) =>
   }, LAYER_DESTROY_DELAY_MS);
 };
 
-const drawSst = async (frame: Int16Array) => {
+// colorOf: 값을 색으로 바꾸는 함수. 수온이면 sstToColor, 변화량이면 deltaToColor
+const drawSst = async (frame: Int16Array, colorOf: (v: number | null) => RGBA = sstToColor) => {
   const viewer = cesiumViewer.value;
   const manifest = oceanStore.manifest;
   if (!viewer || !manifest) return;
@@ -83,7 +85,7 @@ const drawSst = async (frame: Int16Array) => {
   const { nx, ny } = manifest.grid;
 
   // 픽셀 버퍼 → 캔버스 → 이미지 주소
-  const pixels = frameToPixels(frame, manifest.grid, manifest.encoding);
+  const pixels = frameToPixels(frame, manifest.grid, manifest.encoding, colorOf);
   const canvas = document.createElement('canvas');
   canvas.width = nx;
   canvas.height = ny;
@@ -111,10 +113,26 @@ const drawSst = async (frame: Int16Array) => {
   sstLayer = newLayer;
 };
 
-// 날짜가 바뀌어 새 frame 이 도착할 때마다 다시 그린다.
-watch(() => oceanStore.frame, (frame) => {
-  if (frame) drawSst(frame);
-});
+// 지도 위의 수온(변화량) 그림을 지운다. 보여줄 데이터가 없을 때 쓴다. (예: 첫날의 전일 대비)
+const clearSst = () => {
+  drawCount++; // 그리는 중이던 요청이 있다면 그것도 무효로 만든다
+  const viewer = cesiumViewer.value;
+  if (viewer && sstLayer) {
+    removeLayerSafely(viewer, sstLayer);
+    sstLayer = undefined;
+  }
+};
+
+// 새 frame 이 도착하거나, 보기 방식(수온/전일 대비)이 바뀔 때마다 다시 그린다.
+watch(
+  [() => oceanStore.frame, () => oceanStore.deltaFrame, () => oceanStore.mode],
+  () => {
+    const isDelta = oceanStore.mode === 'delta';
+    const data = isDelta ? oceanStore.deltaFrame : oceanStore.frame;
+    if (data) drawSst(data, isDelta ? deltaToColor : sstToColor);
+    else clearSst();
+  },
+);
 
 onMounted(() => {
   initCesium();
@@ -187,17 +205,20 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
     <div ref="cesiumContainer" style="height: 100%; width: 100%;"></div>
 
     <!-- 리셋 버튼 -->
-    <div class="absolute top-6 right-6 z-10 flex flex-col gap-2">
+    <div class="absolute top-5 right-5 z-10 flex flex-col gap-2">
       <button
           @click="resetView"
-          class="flex items-center gap-2 bg-cy-bg/80 backdrop-blur text-neon-pink border border-neon-pink glow-pink px-4 py-2.5 uppercase tracking-widest font-mono-cyber font-bold text-sm transition-all hover:bg-neon-pink/25 hover:text-white active:scale-95"
+          class="flex items-center gap-1.5 rounded-lg border border-white/10 bg-cy-panel/70 backdrop-blur-md shadow-lg shadow-black/30 text-slate-200 px-3 py-1.5 text-xs transition hover:bg-white/10 hover:text-white active:scale-95"
       >
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
         </svg>
         한국 해역 보기
       </button>
     </div>
+
+    <!-- 좌상단 패널: 보기 방식 선택 + 범례 -->
+    <OceanPanel />
     <!-- 하단 시간 조정 바 -->
     <TimeSlider
         v-if="oceanStore.manifest"

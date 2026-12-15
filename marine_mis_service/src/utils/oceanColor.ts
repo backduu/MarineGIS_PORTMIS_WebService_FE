@@ -92,6 +92,26 @@ export function deltaToColor(delta: number | null): RGBA {
 }
 
 /**
+ * 범례 막대에 쓸 CSS 그라데이션 문자열을 만든다. (왼쪽 = min, 오른쪽 = max)
+ * 지도에 칠하는 것과 같은 색 함수를 써서, 범례와 지도 색이 어긋나지 않게 한다.
+ * 범례는 어두운 패널 위에 그리므로 불투명도는 무시하고 색만 쓴다.
+ */
+export function legendGradient(
+    colorOf: (value: number | null) => RGBA,
+    min: number,
+    max: number,
+    steps = 16,
+): string {
+    const stops: string[] = [];
+    for (let i = 0; i <= steps; i++) {
+        const ratio = i / steps;
+        const [r, g, b] = colorOf(min + (max - min) * ratio);
+        stops.push(`rgb(${r} ${g} ${b}) ${(ratio * 100).toFixed(1)}%`);
+    }
+    return `linear-gradient(to right, ${stops.join(', ')})`;
+}
+
+/**
  * 하루치 수온 배열(frame)을 캔버스용 픽셀 버퍼로 바꾼다.
  * 결과는 [R,G,B,A, R,G,B,A, ...] 한 줄이고 길이는 nx * ny * 4.
  *
