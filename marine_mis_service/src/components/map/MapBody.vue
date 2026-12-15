@@ -2,14 +2,14 @@
 /**
  * MapBody.vue: CesiumJS를 사용하여 3D 디지털 트윈 지도를 표시하고 관리하는 컴포넌트입니다.
  */
-import { onMounted, ref, computed, onBeforeUnmount, watch } from 'vue';
+import { onMounted, ref, shallowRef, computed, onBeforeUnmount, watch } from 'vue';
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
 import { frameToPixels, smoothUpscale } from '@/utils/oceanColor';
 import { deltaContourImage } from '@/utils/oceanContour';
 import { sampleAt, type SampleResult } from '@/utils/oceanSample';
-import { toValue } from '@/services/oceanDataService';
+import { toValue, getCellSeries } from '@/services/oceanDataService';
 import ClickCard from "@/components/map/ClickCard.vue";
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
@@ -157,7 +157,8 @@ let stopTracking: (() => void) | undefined;
 const clicked = ref<{ lon: number; lat: number } | null>(null);
 
 // 카드를 붙일 화면 위치(지도 영역 안의 픽셀). 점이 지구 뒤편에 가려지면 null → 카드를 숨긴다.
-const anchor = ref<{ x: number; y: number; w: number } | null>(null);
+// w, h 는 지도 영역의 크기 (카드가 화면 밖으로 잘리지 않는 방향을 고르는 데 쓴다)
+const anchor = ref<{ x: number; y: number; w: number; h: number } | null>(null);
 
 // 클릭 지점의 수온. 값을 못 구하면 null (격자 밖, 먼 육지)
 const clickedSample = computed<SampleResult | null>(() => {
@@ -177,16 +178,69 @@ const clickedDelta = computed<number | null>(() => {
   return toValue(delta[sample.row * manifest.grid.nx + sample.col]!, manifest.encoding);
 });
 
+// 클릭 지점의 날짜별 수온(전체 기간). 큰 배열을 Vue 가 하나하나 감시할 필요가 없어서 shallowRef.
+const clickedSeries = shallowRef<Int16Array | null>(null);
+const seriesState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle');
+
+// 시계열은 "어느 칸"인지만 바뀔 때 다시 받는다. (날짜를 바꿔도 같은 칸이면 그대로)
+// sample 객체는 날짜가 바뀔 때마다 새로 만들어지므로, 비교용으로 "row,col" 문자열만 뽑아서 감시한다.
+watch(
+  () => {
+    const s = clickedSample.value;
+    return s ? `${s.row},${s.col}` : null;
+  },
+  async (key, _old, onCleanup) => {
+    const s = clickedSample.value;
+    if (key === null || !s) {
+      clickedSeries.value = null;
+      seriesState.value = 'idle';
+      return;
+    }
+
+    // 다른 칸을 또 클릭하면 앞의 요청은 취소한다. (onCleanup 은 첫 await 전에 등록해야 한다)
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+
+    clickedSeries.value = null;
+    seriesState.value = 'loading';
+    try {
+      const data = await getCellSeries(s.row, s.col, controller.signal);
+      if (controller.signal.aborted) return;
+      clickedSeries.value = data;
+      seriesState.value = data ? 'ready' : 'idle'; // null = 시계열 파일이 없음 → 그래프 영역을 보여주지 않는다
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      console.error('[series]', err);
+      seriesState.value = 'error';
+    }
+  },
+);
+
+// 정수 배열 → °C 배열 (육지·빈 값은 null)
+const clickedValues = computed<(number | null)[] | null>(() => {
+  const manifest = oceanStore.manifest;
+  const raw = clickedSeries.value;
+  if (!manifest || !raw) return null;
+  return Array.from(raw, (v) => toValue(v, manifest.encoding));
+});
+
+// 그래프를 클릭하면 그 날짜로 이동
+const selectDate = (index: number) => {
+  oceanStore.selectedIndex = index;
+};
+
 // 클릭 지점에 작은 점을 찍는다. 이미 있으면 위치만 옮긴다.
 const showMarker = (viewer: Cesium.Viewer, point: Cesium.Cartesian3) => {
   if (!clickMarker) {
     clickMarker = viewer.entities.add({
       position: point,
       point: {
-        pixelSize: 9,
-        color: Cesium.Color.fromCssColorString('#67e8f9'),
+        // 수온 색(파랑→초록→노랑→빨강) 위에서도 눈에 띄도록 "어두운 점 + 흰 테두리".
+        // 청록·분홍 같은 색은 바다 색과 섞여 보이지만, 검정/흰색 조합은 어떤 색 위에서도 구분된다.
+        pixelSize: 11,
+        color: Cesium.Color.fromCssColorString('#0b1220'),
         outlineColor: Cesium.Color.WHITE,
-        outlineWidth: 2,
+        outlineWidth: 3,
         disableDepthTestDistance: Number.POSITIVE_INFINITY, // 지형에 가려도 보이게
       },
     });
@@ -248,7 +302,9 @@ const setupClick = (viewer: Cesium.Viewer) => {
     const x = Math.round(pixel.x);
     const y = Math.round(pixel.y);
     const w = viewer.scene.canvas.clientWidth;
-    if (anchor.value?.x !== x || anchor.value?.y !== y || anchor.value?.w !== w) anchor.value = { x, y, w };
+    const h = viewer.scene.canvas.clientHeight;
+    const a = anchor.value;
+    if (a?.x !== x || a?.y !== y || a?.w !== w || a?.h !== h) anchor.value = { x, y, w, h };
   });
 };
 
@@ -361,8 +417,13 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
       :delta="clickedDelta"
       :x="anchor.x"
       :y="anchor.y"
-      :bounds-w="anchor.w"
+      :bounds="{ w: anchor.w, h: anchor.h }"
+      :values="clickedValues"
+      :series-state="seriesState"
+      :dates="oceanStore.manifest?.dates ?? []"
+      :current="oceanStore.selectedIndex ?? 0"
       @close="closeCard"
+      @select="selectDate"
     />
 
     <!-- 좌상단 패널: 보기 방식 선택 + 범례 -->

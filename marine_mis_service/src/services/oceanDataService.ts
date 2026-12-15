@@ -25,6 +25,12 @@ export interface OceanManifest {
         days: number;
         bytes: number;
     }[];
+    // 지점별 시계열 파일 (scripts/build_series.mjs 가 만든다). 없으면 시계열 그래프를 그릴 수 없다.
+    series?: {
+        file: string;
+        days: number;   // 한 지점의 값 개수 (= dates.length)
+        bytes: number;
+    };
 }
 type MonthInfo = OceanManifest['months'][number];
 
@@ -187,6 +193,62 @@ export function toValue(raw: number, enc: OceanManifest['encoding']): number|nul
     if(raw === enc.nodata) {
         return null;
     } else return raw * enc.scale;
+}
+
+// 지점별 시계열 캐시. 한 지점이 약 4KB 라서 넉넉히 보관한다. (맨 앞 = 가장 오래 사용 안 한 것)
+const MAX_CACHED_SERIES = 100;
+const seriesCache = new Map<string, Int16Array>();
+
+// 한 칸(row, col)의 전체 기간 값을 돌려준다. 길이 = manifest.dates.length, 순서 = dates 순서.
+// 값은 월별 파일과 같은 정수(°C × 100, 육지 = nodata). 시계열 파일이 없으면 null.
+//
+// series.bin 은 [칸][날짜] 순서라서 한 칸의 값이 연속된 4KB 덩어리다.
+// 그래서 파일 전체(약 40MB)를 받지 않고 HTTP Range 요청으로 그 구간만 받는다.
+export async function getCellSeries(row: number, col: number, signal?: AbortSignal): Promise<Int16Array | null> {
+    const manifest = await loadManifest();
+    const info = manifest.series;
+    if(!info) return null;
+
+    const { nx, ny } = manifest.grid;
+    if(row < 0 || row >= ny || col < 0 || col >= nx) {
+        throw new RangeError(`cell (${row}, ${col}) is outside the grid`);
+    }
+
+    const key = `${row},${col}`;
+    const hit = seriesCache.get(key);
+    if(hit) {
+        seriesCache.delete(key);
+        seriesCache.set(key, hit); // 방금 사용했으니 맨 뒤로
+        return hit;
+    }
+
+    const bytesPerCell = info.days * 2;
+    const start = (row * nx + col) * bytesPerCell;
+    const end = start + bytesPerCell - 1; // Range 의 끝은 "포함"이라 -1
+
+    const res = await fetch(BASE + info.file, { signal, headers: { Range: `bytes=${start}-${end}` } });
+
+    let buf: ArrayBuffer;
+    if(res.status === 206) {
+        buf = await res.arrayBuffer(); // 요청한 구간만 왔다
+    } else if(res.status === 200) {
+        // Range 를 지원하지 않는 서버: 파일 전체가 왔으니 필요한 구간만 잘라 쓴다
+        buf = (await res.arrayBuffer()).slice(start, end + 1);
+    } else {
+        throw new Error(`${info.file} load failed: ${res.status} ${res.statusText}`);
+    }
+
+    if(buf.byteLength !== bytesPerCell) {
+        throw new Error(`${info.file} size mismatch: expected ${bytesPerCell} bytes, got ${buf.byteLength}`);
+    }
+
+    const data = new Int16Array(buf);
+    seriesCache.set(key, data);
+    if(seriesCache.size > MAX_CACHED_SERIES) {
+        const oldestKey = seriesCache.keys().next().value;
+        if(oldestKey !== undefined) seriesCache.delete(oldestKey);
+    }
+    return data;
 }
 
 // signal 을 주면 호출자가 요청을 취소할 수 있다 (loadMonth 참고)
