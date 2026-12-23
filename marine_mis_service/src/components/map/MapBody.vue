@@ -11,6 +11,8 @@ import { deltaContourImage } from '@/utils/oceanContour';
 import { sampleAt, type SampleResult } from '@/utils/oceanSample';
 import { toValue, getCellSeries } from '@/services/oceanDataService';
 import ClickCard from "@/components/map/ClickCard.vue";
+import {lonLatToCell} from "@/utils/oceanSample";
+import {useToastStore} from "@/store/useToastStore";
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeSlider from "@/components/map/TimeSlider.vue";
 import OceanPanel from "@/components/map/OceanPanel.vue";
@@ -281,6 +283,13 @@ const setupClick = (viewer: Cesium.Viewer) => {
     const lon = Cesium.Math.toDegrees(cartographic.longitude);
     const lat = Cesium.Math.toDegrees(cartographic.latitude);
 
+    // 미서비스 중인 해역을 관측하려 할 때 메시지를 표출한다.
+    const coord = lonLatToCell(lon, lat, manifest.grid);
+    if(coord === null) {
+      closeCard();
+      useToastStore().addToast('미개척 영역입니다.', 'info');
+      return;
+    }
     // 위치만 저장하면 수온·전일 대비는 clickedSample / clickedDelta 가 알아서 구한다.
     clicked.value = { lon, lat };
     clickPoint = point;
