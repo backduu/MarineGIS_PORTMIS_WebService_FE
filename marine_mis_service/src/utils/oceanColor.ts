@@ -182,6 +182,42 @@ export function smoothUpscale(
 }
 
 /**
+ * 그림의 바깥 테두리를 서서히 투명하게 만든다. (image 를 직접 고친다)
+ *
+ * 데이터는 직사각형 격자라서 그대로 올리면 격자가 끝나는 곳에서 색이 뚝 끊겨 네모 틀이 보인다.
+ * 가장자리에서 알파 0 → 안쪽 featherPx 지점에서 원래 값이 되도록 알파를 줄인다.
+ *
+ * 예: featherPx = 32 일 때 거리 0 → 0배, 16 → 0.5배, 32 이상 → 1배.
+ *     모서리 부근에서 가로·세로 거리가 모두 16 이면 0.5 × 0.5 = 0.25배.
+ */
+export function fadeEdges(
+    image: { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number },
+    featherPx: number,
+): void {
+    const { data, width, height } = image;
+
+    for (let Y = 0; Y < height; Y++) {
+        for (let X = 0; X < width; X++) {
+            // 픽셀(X, Y)에서 가장 가까운 가장자리까지의 거리. 픽셀마다 달라지는 값이다.
+            const dx = Math.min(X, width - 1 - X);
+            const dy = Math.min(Y, height - 1 - Y);
+
+            // 거리를 0~1 로 바꾼다. (featherPx 이상 떨어지면 1)
+            const tx = Math.min(1, dx / featherPx);
+            const ty = Math.min(1, dy / featherPx);
+
+            // smoothstep: 시작과 끝이 부드럽게 휘는 0~1 곡선
+            const fadeX = tx * tx * (3 - 2 * tx);
+            const fadeY = ty * ty * (3 - 2 * ty);
+
+            // 이 픽셀의 알파(R,G,B 다음 칸)를 두 비율만큼 줄인다. 모서리는 두 번 줄어 둥글게 사라진다.
+            const o = (Y * width + X) * 4;
+            data[o + 3] = data[o + 3]! * fadeX * fadeY;
+        }
+    }
+}
+
+/**
  * 범례 막대에 쓸 CSS 그라데이션 문자열을 만든다. (왼쪽 = min, 오른쪽 = max)
  * 지도에 칠하는 것과 같은 색 함수를 써서, 범례와 지도 색이 어긋나지 않게 한다.
  * 범례는 어두운 패널 위에 그리므로 불투명도는 무시하고 색만 쓴다.

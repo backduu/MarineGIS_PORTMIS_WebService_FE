@@ -6,7 +6,7 @@ import { onMounted, ref, shallowRef, computed, onBeforeUnmount, watch } from 'vu
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
-import { frameToPixels, smoothUpscale } from '@/utils/oceanColor';
+import { frameToPixels, smoothUpscale, fadeEdges } from '@/utils/oceanColor';
 import { deltaContourImage } from '@/utils/oceanContour';
 import { sampleAt, type SampleResult } from '@/utils/oceanSample';
 import { toValue, getCellSeries } from '@/services/oceanDataService';
@@ -81,6 +81,8 @@ let oceanEntity: Cesium.Entity | undefined;
 const UPSCALE = 4;
 // 전일 대비(윤곽 영역)는 경계선을 곡선으로 그려야 해서 더 촘촘하게 만든다.
 const DELTA_UPSCALE = 8;
+// 그림의 바깥 테두리를 안쪽으로 몇 칸(약 9km × 칸 수)에 걸쳐 서서히 투명하게 할지
+const EDGE_FEATHER_CELLS = 8;
 
 // 지금 보기 방식(수온 / 전일 대비)에 맞는 이미지를 만든다. 보여줄 데이터가 없으면 undefined.
 const buildImage = () => {
@@ -92,14 +94,19 @@ const buildImage = () => {
     const delta = oceanStore.deltaFrame;
     if (!delta) return undefined;
     // 변화량: 기준 이상 변한 곳만 부드러운 윤곽 영역으로
-    return deltaContourImage(delta, grid, encoding, oceanStore.deltaThreshold, DELTA_UPSCALE);
+    const image = deltaContourImage(delta, grid, encoding, oceanStore.deltaThreshold, DELTA_UPSCALE);
+    fadeEdges(image, EDGE_FEATHER_CELLS * DELTA_UPSCALE);
+    return image;
   }
 
   const frame = oceanStore.frame;
   if (!frame) return undefined;
   // 수온: 칸마다 색을 칠하고, 한 칸이 9km 라서 계단처럼 보이는 해안선은 4배로 키우며 매끈하게 한다.
   const pixels = frameToPixels(frame, grid, encoding);
-  return smoothUpscale(pixels, grid.nx, grid.ny, UPSCALE);
+  const image = smoothUpscale(pixels, grid.nx, grid.ny, UPSCALE);
+  // 격자가 끝나는 곳에서 색이 뚝 끊겨 "네모난 그림"처럼 보이지 않게 가장자리를 서서히 투명하게 한다.
+  fadeEdges(image, EDGE_FEATHER_CELLS * UPSCALE);
+  return image;
 };
 
 const drawSst = (image: { data: Uint8ClampedArray<ArrayBuffer>; width: number; height: number }) => {
