@@ -5,6 +5,7 @@
  */
 import { useUserStore } from '@/store/useUserStore';
 import { useMapStore } from '@/store/useMapStore';
+import { useOceanStore } from '@/store/useOceanStore';
 import { storeToRefs } from 'pinia'; // 스토어의 상태를 반응형으로 유지하며 구조 분해 할당하기 위한 함수
 import { useRouter } from 'vue-router';
 import { ref } from 'vue';
@@ -14,6 +15,7 @@ const userStore = useUserStore();
 const mapStore = useMapStore();
 // storeToRefs를 사용하면 userStore.user가 변경될 때 컴포넌트도 자동으로 업데이트됩니다.
 const { user, isLoading } = storeToRefs(userStore);
+const { selectedDate } = storeToRefs(useOceanStore());
 const router = useRouter();
 
 const isLoginModalOpen = ref(false);
@@ -39,14 +41,19 @@ const handleLogout = () => {
 </script>
 
 <template>
-  <header class="relative bg-cy-bg/90 backdrop-blur text-slate-200 font-mono-cyber h-12 flex items-center justify-between px-5 border-b border-white/10 z-20">
-    <div class="flex items-center gap-2.5 cursor-pointer group" @click="router.push('/')">
-      <div class="rounded-md border border-white/15 p-1.5 group-hover:border-neon-cyan/60 transition">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-neon-cyan" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
-        </svg>
-      </div>
-      <span class="font-cyber text-sm font-medium uppercase tracking-[0.16em] text-slate-100">BigWave GIS <span class="text-neon-pink/80">Service</span></span>
+  <header class="relative bg-cy-bar text-slate-200 font-mono-cyber h-12 flex items-center justify-between gap-3 px-4 border-b border-white/10 z-20">
+    <div class="flex items-center gap-2 cursor-pointer whitespace-nowrap" @click="router.push('/')">
+      <span class="text-sm font-bold tracking-wide text-slate-100">BigWave GIS</span>
+      <span class="text-[13px] font-medium text-muted max-sm:hidden">Service</span>
+    </div>
+
+    <!-- 지도에 보이는 날짜 -->
+    <div
+      v-if="selectedDate"
+      class="pointer-events-none absolute left-1/2 -translate-x-1/2 font-data text-[15px] font-medium tabular-nums tracking-wide text-slate-100 max-sm:hidden"
+      aria-live="polite"
+    >
+      {{ selectedDate }}
     </div>
 
     <div class="flex items-center gap-5 text-xs">

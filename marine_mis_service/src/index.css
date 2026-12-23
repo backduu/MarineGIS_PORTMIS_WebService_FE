@@ -1,23 +1,40 @@
 @import "tailwindcss";
 
-/* 어두운 바다 느낌의 차분한 테마 */
+/* 어두운 바다 느낌의 차분한 테마. 색과 글꼴은 여기 한 곳에서 정한다. */
 @theme {
-    --color-cy-bg: #070b14;
+    --color-cy-bg: #060a13;
+    --color-cy-bar: #090f1b;      /* 상단 바, 하단 도크 */
     --color-cy-panel: #0d1424;
-    --color-neon-cyan: #67e8f9;
+    --color-neon-cyan: #5ee0f0;   /* 강조색 */
     --color-neon-pink: #c2306f;
     --color-neon-yellow: #fcee0a;
-    --font-cyber: "Orbitron", sans-serif;
-    /* 본문 글꼴. 한글이 깔끔한 Pretendard 를 우선 쓴다. (index.html 에서 불러옴) */
-    --font-mono-cyber: "Pretendard Variable", Pretendard, system-ui, "Malgun Gothic", sans-serif;
+    --color-hot: #ff7a4a;         /* 따뜻해짐 */
+    --color-cold: #5da6ff;        /* 식음 */
+    --color-muted: #8794ab;
+    --font-cyber: "Noto Sans KR", system-ui, "Malgun Gothic", sans-serif;
+    /* 본문 글꼴 (index.html 에서 불러옴) */
+    --font-mono-cyber: "Noto Sans KR", system-ui, "Malgun Gothic", sans-serif;
+    /* 숫자·좌표·날짜용 고정폭 글꼴 */
+    --font-data: "JetBrains Mono", ui-monospace, Consolas, monospace;
 }
 
-body { background: var(--color-cy-bg); font-family: var(--font-mono-cyber); -webkit-font-smoothing: antialiased; }
+:root { color-scheme: dark; }
+
+body { background: var(--color-cy-bg); color: #e7eef8; font-family: var(--font-mono-cyber); -webkit-font-smoothing: antialiased; }
+
+/* 지도 위에 띄우는 반투명 패널 */
+@utility glass {
+    background: rgb(13 20 34 / 0.82);
+    border: 1px solid rgb(255 255 255 / 0.09);
+    border-radius: 12px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 0.4);
+}
 
 /* 은은한 빛: 번쩍이지 않고 테두리 주변만 살짝 */
-@utility glow-cyan { box-shadow: 0 0 0 1px #67e8f91a, 0 6px 24px #00000055; }
+@utility glow-cyan { box-shadow: 0 0 0 1px #5ee0f01a, 0 6px 24px #00000055; }
 @utility glow-pink { box-shadow: 0 0 0 1px #c2306f33, 0 4px 16px #00000044; }
-@utility text-glow-cyan { text-shadow: 0 0 10px #67e8f955; }
+@utility text-glow-cyan { text-shadow: 0 0 10px #5ee0f055; }
 
 /* 우상단·좌하단이 잘린 패널 */
 @utility cut-corners {

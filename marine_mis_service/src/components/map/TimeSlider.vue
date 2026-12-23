@@ -96,11 +96,12 @@ onBeforeUnmount(stopTimer);
 </script>
 
 <template>
-  <section
-    class="absolute bottom-6 left-1/2 -translate-x-1/2 w-[min(34rem,calc(100%-3rem))] z-10 overflow-hidden rounded-xl border border-white/10 bg-cy-panel/70 backdrop-blur-md shadow-lg shadow-black/30 text-slate-300 px-3 py-2.5 select-none"
+  <!-- 하단 도크(TimeDock)의 머리줄에 들어가는 재생·날짜 조절 줄 -->
+  <div
+    class="relative min-w-0 flex-1 pb-1 text-slate-300 select-none"
     :aria-busy="loading ? 'true' : 'false'"
   >
-    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-neon-cyan/10" role="progressbar" aria-label="데이터 불러오는 중">
+    <div v-if="loading" class="loading-track pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden bg-neon-cyan/10" role="progressbar" aria-label="데이터 불러오는 중">
       <div class="loading-bar h-full w-2/5 bg-gradient-to-r from-transparent via-neon-cyan to-transparent"></div>
     </div>
 
@@ -140,12 +141,12 @@ onBeforeUnmount(stopTimer);
       </div>
 
       <!-- 현재 날짜 -->
-      <span class="text-xs font-medium tabular-nums tracking-wide text-slate-100 whitespace-nowrap">{{ currentDate }}</span>
+      <span class="font-data text-xs font-medium tabular-nums text-slate-100 whitespace-nowrap">{{ currentDate }}</span>
 
       <!-- 슬라이더 -->
       <input
         type="range"
-        class="time-range flex-1"
+        class="time-range min-w-0 flex-1"
         min="0"
         :max="lastIndex"
         step="1"
@@ -155,7 +156,7 @@ onBeforeUnmount(stopTimer);
         @input="onSliderInput"
       />
     </div>
-  </section>
+  </div>
 </template>
 
 <style scoped>

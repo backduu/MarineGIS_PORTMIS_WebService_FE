@@ -14,7 +14,7 @@ import ClickCard from "@/components/map/ClickCard.vue";
 import {lonLatToCell} from "@/utils/oceanSample";
 import {useToastStore} from "@/store/useToastStore";
 import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
-import TimeSlider from "@/components/map/TimeSlider.vue";
+import TimeDock from "@/components/map/TimeDock.vue";
 import OceanPanel from "@/components/map/OceanPanel.vue";
 import { MAJOR_PORTS, type PortLandmark } from "@/constants/ports";
 
@@ -25,7 +25,9 @@ if (!ION_TOKEN) {
   Cesium.Ion.defaultAccessToken = ION_TOKEN;
 }
 
-const cesiumViewer = ref<Cesium.Viewer | null>(null);
+// 뷰어는 반드시 shallowRef 로 둔다. ref 로 두면 Vue 가 Cesium 내부 객체까지 프록시로 감싸서,
+// 지도에서 집은(pick) 엔티티가 우리가 넣은 것과 다른 객체가 된다. (불필요한 감시로 느려지기도 한다)
+const cesiumViewer = shallowRef<Cesium.Viewer | null>(null);
 const cesiumContainer = ref<HTMLElement | null>(null);
 const mapStore = useMapStore();
 const oceanStore = useOceanStore();
@@ -38,6 +40,7 @@ const initCesium = () => {
   oceanEntity = undefined;
   clickHandler?.destroy();
   clickHandler = undefined;
+  portEntities.clear();
   stopTracking?.();
   stopTracking = undefined;
   clickMarker = undefined; // viewer 와 함께 사라졌다
@@ -62,6 +65,7 @@ const initCesium = () => {
       creditContainer: document.createElement("div") // 크레딧 표시 영역 제거
     });
 
+    dimBaseMap(cesiumViewer.value);
     addLandmarks(cesiumViewer.value);
     setupClick(cesiumViewer.value);
 
@@ -163,7 +167,8 @@ let stopTracking: (() => void) | undefined;
 
 // 마지막으로 클릭한 "위치"만 저장한다. 아직 클릭 전이거나 닫았으면 null.
 // 수온 값은 저장하지 않고 아래 computed 로 그때그때 구한다 → 날짜를 바꾸면 카드 값도 따라 바뀐다.
-const clicked = ref<{ lon: number; lat: number } | null>(null);
+// 항만 마커를 눌렀으면 name 에 항만 이름이 들어간다.
+const clicked = ref<{ lon: number; lat: number; name?: string } | null>(null);
 
 // 카드를 붙일 화면 위치(지도 영역 안의 픽셀). 점이 지구 뒤편에 가려지면 null → 카드를 숨긴다.
 // w, h 는 지도 영역의 크기 (카드가 화면 밖으로 잘리지 않는 방향을 고르는 데 쓴다)
@@ -233,10 +238,12 @@ const clickedValues = computed<(number | null)[] | null>(() => {
   return Array.from(raw, (v) => toValue(v, manifest.encoding));
 });
 
-// 그래프를 클릭하면 그 날짜로 이동
-const selectDate = (index: number) => {
-  oceanStore.selectedIndex = index;
-};
+// 도크의 그래프 제목에 쓰는 지점 이름: 항만 이름, 없으면 좌표
+const clickedLabel = computed(() => {
+  const point = clicked.value;
+  if (!point) return '';
+  return point.name ?? `${point.lat.toFixed(2)}°N ${point.lon.toFixed(2)}°E`;
+});
 
 // 클릭 지점에 작은 점을 찍는다. 이미 있으면 위치만 옮긴다.
 const showMarker = (viewer: Cesium.Viewer, point: Cesium.Cartesian3) => {
@@ -274,6 +281,15 @@ const setupClick = (viewer: Cesium.Viewer) => {
     const frame = oceanStore.frame;
     if (!manifest || !frame) return; // 데이터가 아직 안 왔으면 할 일이 없다
 
+    // 항만 마커를 눌렀으면 눌린 픽셀 대신 그 항만의 위치를 쓴다.
+    const port = pickPort(viewer, click.position);
+    if (port) {
+      clicked.value = { lon: port.lon, lat: port.lat, name: port.name };
+      clickPoint = Cesium.Cartesian3.fromDegrees(port.lon, port.lat, port.height ?? 500);
+      if (clickMarker) clickMarker.show = false; // 항만에는 마커가 이미 있다
+      return;
+    }
+
     //   지구 바깥(하늘, 우주)을 클릭하면 undefined 가 나온다. 그때는 그냥 return
     const point = viewer.camera.pickEllipsoid(click.position, viewer.scene.globe.ellipsoid);
     if(point === undefined) return;
@@ -295,6 +311,11 @@ const setupClick = (viewer: Cesium.Viewer) => {
     clickPoint = point;
     showMarker(viewer, point);
   }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+  // 항만 마커 위에서는 손가락 커서로 "누를 수 있음"을 알린다.
+  clickHandler.setInputAction((move: { endPosition: Cesium.Cartesian2 }) => {
+    viewer.scene.canvas.style.cursor = pickPort(viewer, move.endPosition) ? 'pointer' : '';
+  }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
   // 카드를 클릭한 점에 붙여 둔다. 지구를 돌리거나 확대하면 점의 화면 위치가 달라지므로
   // 화면을 그리기 직전(preRender)마다 "3D 점 → 화면 픽셀"을 다시 계산한다.
@@ -364,58 +385,104 @@ const resetView = () => {
   }
 }
 
+// 바탕 지도를 어둡고 옅게 눌러서, 수온 색과 마커가 앞에 나오게 한다.
+const dimBaseMap = (viewer: Cesium.Viewer) => {
+  const base = viewer.imageryLayers.length > 0 ? viewer.imageryLayers.get(0) : undefined;
+  if (!base) return;
+  base.brightness = 0.5;
+  base.saturation = 0.3;
+  base.contrast = 1.05;
+};
+
+// 마커의 "고리 + 가운데 점" 그림. 선명하게 보이도록 2배 크기로 그린다.
+const createPortIcon = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 48;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  const circle = (r: number) => { ctx.beginPath(); ctx.arc(24, 24, r, 0, Math.PI * 2); };
+
+  circle(18);
+  ctx.strokeStyle = 'rgba(6, 10, 19, 0.75)';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = '#5ee0f0';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  circle(9);
+  ctx.fillStyle = '#e7eef8';
+  ctx.fill();
+  ctx.strokeStyle = '#06101c';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  return canvas;
+};
+
+// 마커 엔티티 → 항만. 클릭한 것이 어느 항만인지 찾는 데 쓴다.
+const portEntities = new Map<Cesium.Entity, PortLandmark>();
+
+const pickPort = (viewer: Cesium.Viewer, position: Cesium.Cartesian2) => {
+  const picked = viewer.scene.pick(position);
+  return picked?.id instanceof Cesium.Entity ? portEntities.get(picked.id) : undefined;
+};
+
 // 대표 항만 랜드마크 마킹
 const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PORTS) => {
-  const baseColor = Cesium.Color.fromCssColorString('#3b82f6');
+  const accent = Cesium.Color.fromCssColorString('#5ee0f0');
+  const icon = createPortIcon();
+  // 움직임을 줄이도록 설정한 사용자에게는 퍼지는 고리를 그리지 않는다.
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // 2.4초마다 0 → 1 을 반복하는 값
+  const phase = () => (performance.now() % 2400) / 2400;
 
   portList.forEach(port => {
-    viewer.entities.add({
+    const entity = viewer.entities.add({
       position: Cesium.Cartesian3.fromDegrees(port.lon, port.lat, port.height ?? 500),
+      billboard: {
+        image: icon,
+        width: 24,
+        height: 24,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
       label: {
         text: port.name,
-        font: 'bold 12px sans-serif',
-        fillColor: Cesium.Color.WHITE,
-        outlineColor: Cesium.Color.BLACK,
-        outlineWidth: 2,
+        font: '500 24px "Noto Sans KR", sans-serif', // 2배로 그리고 절반으로 줄여 글자를 선명하게
+        scale: 0.5,
+        fillColor: Cesium.Color.fromCssColorString('#e7eef8'),
+        outlineColor: Cesium.Color.fromCssColorString('#060a13'),
+        outlineWidth: 7,
         style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
-        pixelOffset: new Cesium.Cartesian2(0, -10),
-        disableDepthTestDistance: Number.POSITIVE_INFINITY
+        horizontalOrigin: Cesium.HorizontalOrigin.LEFT,
+        verticalOrigin: Cesium.VerticalOrigin.CENTER,
+        pixelOffset: new Cesium.Cartesian2(15, 0),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
-      point: {
-        pixelSize: new Cesium.CallbackProperty((time) => {
-          const seconds = time.secondsOfDay;
-          const pulse = Math.abs(Math.sin(seconds * 2.5)); // 속도 조절
-          return 8 + pulse * 10;
-        }, false),
-        color: new Cesium.CallbackProperty((time) => {
-          const seconds = time.secondsOfDay;
-          const pulse = Math.abs(Math.sin(seconds * 2.5));
-          return baseColor.withAlpha(0.6 + pulse * 0.4); // 0.6 ~ 1.0 사이 투명도
-        }, false),
-        outlineColor: Cesium.Color.WHITE,
-        outlineWidth: new Cesium.CallbackProperty((time) => {
-          const seconds = time.secondsOfDay;
-          return 1 + Math.abs(Math.sin(seconds * 2.5)) * 2;
-        }, false),
-
-        disableDepthTestDistance: Number.POSITIVE_INFINITY
-      }
+      // 바깥으로 퍼지며 사라지는 고리 (속은 비우고 테두리만)
+      point: reduceMotion ? undefined : {
+        pixelSize: new Cesium.CallbackProperty(() => 14 + phase() * 24, false),
+        color: Cesium.Color.TRANSPARENT,
+        outlineColor: new Cesium.CallbackProperty(() => accent.withAlpha(0.85 * (1 - phase())), false),
+        outlineWidth: 1.5,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
     });
+    portEntities.set(entity, port);
   });
 }
 </script>
 
 <template>
-  <!-- 지도가 그려질 컨테이너 영역 -->
-  <main class="flex-1 relative z-0">
-    <div ref="cesiumContainer" style="height: 100%; width: 100%;"></div>
+  <!-- 위: 지도와 그 위에 띄우는 패널 / 아래: 시간 도크 -->
+  <main class="relative z-0 flex min-w-0 flex-1 flex-col">
+   <div class="relative min-h-0 flex-1 overflow-hidden">
+    <div ref="cesiumContainer" class="absolute inset-0"></div>
 
-    <!-- 리셋 버튼 -->
-    <div class="absolute top-5 right-5 z-10 flex flex-col gap-2">
+    <!-- 리셋 버튼 (좁은 화면에서는 레이어 패널과 겹치지 않게 아래로) -->
+    <div class="absolute top-4 right-4 z-10 flex flex-col gap-2 max-sm:top-auto max-sm:right-2 max-sm:bottom-2">
       <button
           @click="resetView"
-          class="flex items-center gap-1.5 rounded-lg border border-white/10 bg-cy-panel/70 backdrop-blur-md shadow-lg shadow-black/30 text-slate-200 px-3 py-1.5 text-xs transition hover:bg-white/10 hover:text-white active:scale-95"
+          class="glass flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-200 transition hover:text-neon-cyan active:scale-95"
       >
         <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
@@ -429,27 +496,31 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
       v-if="clicked && anchor"
       :lon="clicked.lon"
       :lat="clicked.lat"
+      :name="clicked.name"
       :sample="clickedSample"
       :delta="clickedDelta"
       :x="anchor.x"
       :y="anchor.y"
       :bounds="{ w: anchor.w, h: anchor.h }"
       :values="clickedValues"
-      :series-state="seriesState"
-      :dates="oceanStore.manifest?.dates ?? []"
+      :date="oceanStore.selectedDate ?? ''"
       :current="oceanStore.selectedIndex ?? 0"
       @close="closeCard"
-      @select="selectDate"
     />
 
     <!-- 좌상단 패널: 보기 방식 선택 + 범례 -->
     <OceanPanel />
-    <!-- 하단 시간 조정 바 -->
-    <TimeSlider
-        v-if="oceanStore.manifest"
-        :dates="oceanStore.manifest.dates"
-        :loading="oceanStore.isLoadingFrame"
+   </div>
+
+    <!-- 하단 도크: 날짜 조절 + 누른 지점의 수온 시계열 -->
+    <TimeDock
+      v-if="oceanStore.manifest"
       v-model="oceanStore.selectedIndex"
+      :dates="oceanStore.manifest.dates"
+      :loading="oceanStore.isLoadingFrame"
+      :values="clickedValues"
+      :series-state="seriesState"
+      :label="clickedLabel"
     />
     <!-- 조위관측소 상세 모달 -->
     <ObsDetailModal />

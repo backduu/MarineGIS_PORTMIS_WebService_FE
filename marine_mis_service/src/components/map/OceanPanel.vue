@@ -15,9 +15,16 @@ watch(() => ocean.deltaThreshold, (v) => { draftThreshold.value = v; });
 const commitThreshold = () => { ocean.deltaThreshold = draftThreshold.value; };
 
 const MODES = [
-  { value: 'sst', label: '수온' },
-  { value: 'delta', label: '전일 대비' },
+  { value: 'sst', label: '수온', desc: '표층 수온 (°C)' },
+  { value: 'delta', label: '전일 대비', desc: '하루 사이 변한 곳' },
 ] as const;
+
+// 자료가 담긴 기간 (예: 2020–2025)
+const period = computed(() => {
+  const dates = ocean.manifest?.dates;
+  if (!dates?.length) return '';
+  return `${dates[0]!.slice(0, 4)}–${dates[dates.length - 1]!.slice(0, 4)}`;
+});
 
 // 모드마다 바뀌는 범례 정보
 const legend = computed(() => {
@@ -49,43 +56,50 @@ const noPrevious = computed(() => ocean.mode === 'delta' && ocean.selectedIndex 
 <template>
   <section
     v-if="ocean.manifest"
-    class="absolute top-5 left-5 z-10 w-56 rounded-xl border border-white/10 bg-cy-panel/70 backdrop-blur-md p-3.5 shadow-lg shadow-black/30 select-none"
+    class="glass absolute top-4 left-4 z-10 w-[232px] p-3 select-none max-sm:top-2 max-sm:right-2 max-sm:left-2 max-sm:w-auto max-sm:p-2"
+    aria-label="레이어"
   >
-    <p class="text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500">Sea Surface</p>
-    <h2 class="mt-0.5 text-sm font-semibold text-slate-100">해수면 온도</h2>
+    <h2 class="text-[13px] font-bold text-slate-100 max-sm:hidden">레이어</h2>
 
-    <!-- 보기 방식 선택 -->
-    <div role="tablist" aria-label="표시 방식" class="mt-3 grid grid-cols-2 gap-0.5 rounded-lg bg-white/5 p-0.5">
+    <!-- 지도에 표시할 값 -->
+    <div role="radiogroup" aria-label="지도에 표시할 값" class="mt-2.5 grid gap-1 max-sm:mt-0 max-sm:grid-cols-2">
       <button
         v-for="m in MODES"
         :key="m.value"
         type="button"
-        role="tab"
-        :aria-selected="ocean.mode === m.value"
-        class="rounded-md py-1 text-xs transition"
+        role="radio"
+        :aria-checked="ocean.mode === m.value"
+        class="flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition"
         :class="ocean.mode === m.value
-          ? 'bg-white/15 text-slate-100 font-medium shadow-sm'
-          : 'text-slate-400 hover:text-slate-200'"
+          ? 'border-neon-cyan/45 bg-neon-cyan/10 text-slate-100'
+          : 'border-transparent text-muted hover:bg-white/5 hover:text-slate-100'"
         @click="ocean.mode = m.value"
       >
-        {{ m.label }}
+        <span
+          class="h-3 w-3 shrink-0 rounded-full border-[1.5px]"
+          :class="ocean.mode === m.value ? 'border-neon-cyan bg-neon-cyan shadow-[inset_0_0_0_2px_#0d1424]' : 'border-muted'"
+        ></span>
+        <span class="min-w-0">
+          <b class="block text-[13px] font-medium">{{ m.label }}</b>
+          <small class="block text-[11px] text-muted max-sm:hidden">{{ m.desc }}</small>
+        </span>
       </button>
     </div>
 
     <!-- 범례 -->
-    <div class="mt-4">
-      <div class="h-1.5 rounded-full" :style="{ background: legend.gradient }"></div>
-      <div class="mt-1.5 flex justify-between text-[10px] tabular-nums text-slate-400">
+    <div class="mt-3 max-sm:mt-2">
+      <div class="h-2 rounded" :style="{ background: legend.gradient }"></div>
+      <div class="mt-1 flex justify-between font-data text-[10.5px] tabular-nums text-muted">
         <span v-for="label in legend.labels" :key="label">{{ label }}</span>
       </div>
-      <p class="mt-2 text-[10px] leading-snug text-slate-500">{{ legend.caption }}</p>
+      <p class="mt-1.5 text-[11px] leading-snug text-muted max-sm:hidden">{{ legend.caption }}</p>
     </div>
 
     <!-- 전일 대비: 얼마나 변해야 "변한 곳"으로 칠할지 -->
-    <div v-if="ocean.mode === 'delta'" class="mt-3">
-      <div class="flex items-baseline justify-between text-[10px] text-slate-400">
+    <div v-if="ocean.mode === 'delta'" class="mt-3 max-sm:mt-2">
+      <div class="flex items-baseline justify-between text-[11px] text-muted">
         <label for="delta-threshold">표시 기준</label>
-        <span class="tabular-nums text-slate-200">±{{ draftThreshold.toFixed(2) }}°C</span>
+        <span class="font-data tabular-nums text-slate-200">±{{ draftThreshold.toFixed(2) }}°C</span>
       </div>
       <input
         id="delta-threshold"
@@ -100,8 +114,12 @@ const noPrevious = computed(() => ocean.mode === 'delta' && ocean.selectedIndex 
       />
     </div>
 
-    <p v-if="noPrevious" class="mt-3 text-[10px] leading-snug text-amber-300/80">
+    <p v-if="noPrevious" class="mt-3 text-[11px] leading-snug text-amber-300/80">
       첫날은 비교할 전날 데이터가 없습니다.
+    </p>
+
+    <p class="mt-2.5 border-t border-white/10 pt-2 text-[10.5px] text-muted max-sm:hidden">
+      Copernicus 표층 재분석, {{ period }}
     </p>
   </section>
 </template>
