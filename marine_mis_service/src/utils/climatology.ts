@@ -15,8 +15,8 @@
  *   결과   = [ 28,           27,           28,           27          ]
  */
 export function dailyAverage(
-    values: (number | null)[], // 날짜
-    dates: string[],
+    values: (number | null)[],
+    dates: string[],  // 날짜
 ): (number | null)[] {
     // 월-일('08-15') → 지금까지 더한 값과 더한 개수
     const totals = new Map<string, { sum: number; count: number }>();

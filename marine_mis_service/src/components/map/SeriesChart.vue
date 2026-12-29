@@ -10,6 +10,7 @@ const props = defineProps<{
   dates: string[];           // values 와 같은 길이의 'YYYY-MM-DD'
   current: number;           // 지금 선택된 날짜의 번호
   range: number;             // 한 번에 보여 줄 날 수. 0 이면 전체 기간
+  average: (number | null)[] | null; // 날짜별 6년 평균, 없으면 null
 }>();
 
 const emit = defineEmits<{ select: [index: number] }>();
@@ -77,13 +78,20 @@ const niceStep = (raw: number) => {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
 };
 
-// 세로축 범위와 눈금. 위아래로 조금 여유를 둔다.
+// 세로축 범위와 눈금. 위아래로 조금 여유를 둔다. 평균선도 잘리지 않게 범위에 넣는다.
 const yAxis = computed(() => {
   const s = stats.value;
   if (!s) return { min: 0, max: 1, ticks: [] as number[] };
-  const span = Math.max(s.max - s.min, 1);
-  const min = s.min - span * 0.08;
-  const max = s.max + span * 0.08;
+  let low = s.min, high = s.max;
+  for (let i = first.value; i <= last.value; i++) {
+    const a = props.average?.[i];
+    if (a === null || a === undefined) continue;
+    if (a < low) low = a;
+    if (a > high) high = a;
+  }
+  const span = Math.max(high - low, 1);
+  const min = low - span * 0.08;
+  const max = high + span * 0.08;
   const step = niceStep((max - min) / 3);
   const ticks: number[] = [];
   for (let v = Math.ceil(min / step) * step; v <= max; v += step) ticks.push(v);
@@ -93,31 +101,75 @@ const yAxis = computed(() => {
 const xOf = (i: number) => L + (len.value <= 1 ? 0 : ((i - first.value) / (len.value - 1)) * (R.value - L));
 const yOf = (v: number) => B.value - ((v - yAxis.value.min) / (yAxis.value.max - yAxis.value.min)) * (B.value - T);
 
-// 값이 있는 구간(연속된 날들)마다 선과 영역을 만든다. 빈 날(null)에서는 선을 끊는다.
+// 값이 있는 구간(연속된 날들)마다 선을 만든다. 빈 날(null)에서는 선을 끊는다.
+// 평균선과의 차이 색칠:
+//   between = 수온선과 평균선 사이의 도형
+//   above / below = 평균선의 위쪽 / 아래쪽 영역
+//   between 을 above 로 잘라내면 평균보다 따뜻한 곳, below 로 잘라내면 차가운 곳이 남는다.
 const paths = computed(() => {
   const lines: string[] = [];
-  const areas: string[] = [];
+  const means: string[] = [];
+  const between: string[] = [];
+  const above: string[] = [];
+  const below: string[] = [];
   let seg: string[] = [];
+  let avgSeg: string[] = [];
   let firstX = 0, lastX = 0;
 
   const flush = () => {
-    if (seg.length > 0) {
-      lines.push('M' + seg.join('L'));
-      areas.push(`M${firstX},${B.value}L${seg.join('L')}L${lastX},${B.value}Z`);
-    }
+    if (seg.length > 0) lines.push('M' + seg.join('L'));
     seg = [];
+  };
+  const flushAvg = () => {
+    if (avgSeg.length > 0) {
+      const path = avgSeg.join('L');
+      means.push('M' + path);
+      above.push(`M${firstX},${T}L${path}L${lastX},${T}Z`);
+      below.push(`M${firstX},${B.value}L${path}L${lastX},${B.value}Z`);
+    }
+    avgSeg = [];
   };
 
   for (let i = first.value; i <= last.value; i++) {
     const v = props.values[i];
-    if (v === null || v === undefined) { flush(); continue; }
+    const a = props.average?.[i];
     const x = xOf(i);
-    if (seg.length === 0) firstX = x;
+
+    if (v === null || v === undefined) flush();
+    else seg.push(`${x.toFixed(1)},${yOf(v).toFixed(1)}`);
+
+    if (a === null || a === undefined) { flushAvg(); continue; }
+    if (avgSeg.length === 0) firstX = x;
     lastX = x;
-    seg.push(`${x.toFixed(1)},${yOf(v).toFixed(1)}`);
+    avgSeg.push(`${x.toFixed(1)},${yOf(a).toFixed(1)}`);
   }
   flush();
-  return { line: lines.join(''), area: areas.join('') };
+  flushAvg();
+
+  // 사이 도형: 수온선을 따라 간 뒤 평균선을 거꾸로 돌아온다. 둘 다 있는 날만 잇는다.
+  let top: string[] = [], bottom: string[] = [];
+  const flushBetween = () => {
+    if (top.length > 1) between.push(`M${top.join('L')}L${bottom.reverse().join('L')}Z`);
+    top = [];
+    bottom = [];
+  };
+  for (let i = first.value; i <= last.value; i++) {
+    const v = props.values[i];
+    const a = props.average?.[i];
+    if (v === null || v === undefined || a === null || a === undefined) { flushBetween(); continue; }
+    const x = xOf(i).toFixed(1);
+    top.push(`${x},${yOf(v).toFixed(1)}`);
+    bottom.push(`${x},${yOf(a).toFixed(1)}`);
+  }
+  flushBetween();
+
+  return {
+    line: lines.join(''),
+    mean: means.join(''),
+    between: between.join(''),
+    above: above.join(''),
+    below: below.join(''),
+  };
 });
 
 // 가로축 눈금: 전체는 해마다, 1년은 달마다, 그보다 좁으면 2주마다
@@ -146,7 +198,9 @@ const xTicks = computed(() => {
 function pointAt(i: number) {
   const v = props.values[i];
   if (v === undefined || v === null || i < first.value || i > last.value) return null;
-  return { x: xOf(i), y: yOf(v), value: v, date: props.dates[i] ?? '' };
+  const a = props.average?.[i];
+  const diff = a === null || a === undefined ? null : v - a;
+  return { x: xOf(i), y: yOf(v), value: v, diff, date: props.dates[i] ?? '' };
 }
 
 // 지금 선택된 날짜의 점
@@ -196,13 +250,17 @@ const fmt = (v: number) => v.toFixed(1);
   <div class="flex h-full min-h-0 flex-col">
     <!-- 글줄: 통계 / 날짜와 값 -->
     <div class="flex items-baseline justify-between gap-3 text-[11px] text-muted">
-      <div v-if="stats" class="flex gap-3 whitespace-nowrap">
-        <span>평균 <span class="font-data text-slate-200">{{ fmt(stats.mean) }}°</span></span>
+      <div v-if="stats" class="flex gap-3 whitespace-nowrap max-sm:hidden">
+        <span>기간 평균 <span class="font-data text-slate-200">{{ fmt(stats.mean) }}°</span></span>
         <span>최저 <span class="font-data text-cold">{{ fmt(stats.min) }}°</span></span>
         <span>최고 <span class="font-data text-hot">{{ fmt(stats.max) }}°</span></span>
       </div>
       <span v-if="readout" class="ml-auto whitespace-nowrap font-data tabular-nums">
         {{ readout.date }} · <span class="text-slate-100">{{ readout.value.toFixed(2) }}°C</span>
+        <template v-if="readout.diff !== null">
+          · <span class="mr-1 font-cyber">평소보다</span>
+          <span :class="readout.diff >= 0 ? 'text-hot' : 'text-cold'">{{ readout.diff >= 0 ? '+' : '−' }}{{ fmt(Math.abs(readout.diff)) }}°</span>
+        </template>
       </span>
     </div>
 
@@ -221,10 +279,8 @@ const fmt = (v: number) => v.toFixed(1);
         @keydown="onKey"
       >
         <defs>
-          <linearGradient id="series-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#5ee0f0" stop-opacity="0.22" />
-            <stop offset="1" stop-color="#5ee0f0" stop-opacity="0" />
-          </linearGradient>
+          <clipPath id="series-above"><path :d="paths.above" /></clipPath>
+          <clipPath id="series-below"><path :d="paths.below" /></clipPath>
         </defs>
 
         <!-- 가로 눈금선 + 왼쪽 글자 -->
@@ -243,8 +299,10 @@ const fmt = (v: number) => v.toFixed(1);
           </template>
         </g>
 
-        <!-- 곡선 -->
-        <path :d="paths.area" fill="url(#series-fill)" />
+        <!-- 평균과의 차이 색칠 → 6년 평균(점선) → 그날 수온(실선) -->
+        <path :d="paths.between" class="fill-hot/55" clip-path="url(#series-above)" />
+        <path :d="paths.between" class="fill-cold/55" clip-path="url(#series-below)" />
+        <path :d="paths.mean" fill="none" stroke="#a0aec6" stroke-opacity="0.85" stroke-width="1.2" stroke-dasharray="4 4" />
         <path :d="paths.line" fill="none" stroke="#5ee0f0" stroke-width="1.6" stroke-linejoin="round" />
 
         <!-- 지금 선택된 날짜 -->

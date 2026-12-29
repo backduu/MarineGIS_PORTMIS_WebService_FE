@@ -2,7 +2,7 @@
 /**
  * ClickCard.vue: 지도를 클릭했을 때 그 지점에 연결선으로 이어져 뜨는 정보 카드.
  *  - 머리글: 이름(또는 좌표) / 접기 / 닫기
- *  - 그날 수온과 전일 대비
+ *  - 그날 수온, 평소(6년 평균)와 비교, 전일 대비
  *  - 최근 14일의 작은 그래프 (전체 기간 그래프는 아래 도크에 있다)
  * 어디에 둘지(x, y 화면 픽셀)와 무엇을 보여줄지는 모두 부모(MapBody)가 정해서 내려 준다.
  * 지도 폭이 좁으면(휴대폰) 점 옆 대신 지도 아래쪽에 붙인다.
@@ -16,7 +16,8 @@ const props = defineProps<{
   name?: string;               // 항만을 눌렀으면 그 이름
   sample: SampleResult | null; // 수온을 구한 결과. null 이면 값 없음 (먼 육지, 격자 밖)
   delta: number | null;        // 전날 대비 변화량 (°C). 첫날이거나 값이 없으면 null
-  x: number;                   // 카드를 이을 화면 위치 (지도 영역 안의 픽셀)
+  average: number | null;      // 선택한 날짜의 6년 평균 (°C). 아직 못 받았으면 null
+  x: number;                  // 카드를 이을 화면 위치 (지도 영역 안의 픽셀)
   y: number;
   bounds: { w: number; h: number }; // 지도 영역 크기 (카드가 화면 밖으로 잘리지 않게 방향을 고르려고)
   values: (number | null)[] | null; // 이 지점의 날짜별 수온. 없으면 null
@@ -35,14 +36,28 @@ const coordText = computed(() => `${latText.value} ${lonText.value}`);
 const title = computed(() => props.name ?? coordText.value);
 
 const celsiusText = computed(() => (props.sample ? props.sample.celsius.toFixed(1) : '—'));
-const deltaText = computed(() => {
-  if (props.delta === null) return '—';
-  return `${props.delta > 0 ? '+' : ''}${props.delta.toFixed(2)}°`;
-});
-// 범례와 같은 약속: 따뜻해짐 = 빨강, 식음 = 파랑
-const deltaClass = computed(() => {
-  if (props.delta === null || props.delta === 0) return 'border-white/20 text-muted';
-  return props.delta > 0 ? 'border-hot/60 bg-hot/10 text-hot' : 'border-cold/60 bg-cold/10 text-cold';
+// 평소(6년 평균)와의 차이
+const diff = computed(() =>
+  props.sample && props.average !== null ? props.sample.celsius - props.average : null,
+);
+
+// 범례와 같은 약속: 따뜻함 = 빨강, 참 = 파랑
+const signText = (v: number | null, digits: number) =>
+  v === null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(digits)}°`;
+const signClass = (v: number | null) => {
+  if (v === null || v === 0) return 'text-muted';
+  return v > 0 ? 'text-hot' : 'text-cold';
+};
+
+// 차이를 말로: 1.5° 이상이면 높음/낮음, 3° 이상이면 매우 높음/낮음
+const status = computed(() => {
+  const d = diff.value;
+  if (d === null) return null;
+  if (Math.abs(d) < 1.5) return { text: '평소 수준', class: 'border-white/20 text-muted' };
+  const much = Math.abs(d) >= 3 ? '매우 ' : '';
+  return d > 0
+    ? { text: `평소보다 ${much}높음`, class: 'border-hot/60 bg-hot/10 text-hot' }
+    : { text: `평소보다 ${much}낮음`, class: 'border-cold/60 bg-cold/10 text-cold' };
 });
 
 // ── 최근 14일 작은 그래프
@@ -164,15 +179,27 @@ const cardStyle = computed(() =>
         </p>
 
         <template v-if="sample">
-          <!-- 큰 수온 + 전일 대비 -->
+          <!-- 큰 수온 + 평소와 비교한 한마디 -->
           <div class="mt-2 flex items-end justify-between gap-2">
             <div class="font-data text-[34px] font-medium leading-none tabular-nums tracking-tight text-slate-50">
               {{ celsiusText }}<span class="ml-0.5 text-base text-muted">°C</span>
             </div>
-            <span class="whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium" :class="deltaClass">
-              전일 <span class="font-data">{{ deltaText }}</span>
+            <span v-if="status" class="whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium" :class="status.class">
+              {{ status.text }}
             </span>
           </div>
+
+          <!-- 차이 값 두 칸 -->
+          <dl class="mt-2.5 grid grid-cols-2 gap-2">
+            <div class="rounded-lg bg-white/5 px-2 py-1.5">
+              <dt class="text-[10.5px] text-muted">전일 대비</dt>
+              <dd class="font-data text-sm font-medium tabular-nums" :class="signClass(delta)">{{ signText(delta, 2) }}</dd>
+            </div>
+            <div class="rounded-lg bg-white/5 px-2 py-1.5">
+              <dt class="text-[10.5px] text-muted">6년 평균 대비</dt>
+              <dd class="font-data text-sm font-medium tabular-nums" :class="signClass(diff)">{{ signText(diff, 1) }}</dd>
+            </div>
+          </dl>
 
           <!-- 최근 흐름 (좁은 화면에서는 지도를 가리지 않게 뺀다. 아래 도크에 전체 그래프가 있다) -->
           <template v-if="spark && !compact">

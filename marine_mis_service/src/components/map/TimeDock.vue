@@ -14,6 +14,7 @@ defineProps<{
   values: (number | null)[] | null;  // 누른 지점의 날짜별 수온. 없으면 null
   seriesState: 'idle' | 'loading' | 'ready' | 'error';
   label: string;                     // 누른 지점의 이름이나 좌표
+  average: (number | null)[] | null; // 하루의 평균치를 받아서 전달함
 }>();
 
 const index = defineModel<number | undefined>();
@@ -42,7 +43,7 @@ const pick = (i: number) => {
     aria-label="날짜와 수온 시계열"
   >
     <div class="flex items-center gap-3 max-sm:gap-2">
-      <TimeSlider v-model="index" v-model:playing="playing" :dates="dates" :loading="loading" />
+      <TimeSlider v-model="index" v-model:playing="playing" :dates="dates" :loading="loading" class="flex-1"/>
 
       <div v-if="!collapsed && seriesState === 'ready'" class="flex shrink-0 overflow-hidden rounded-lg border border-white/20 max-sm:hidden" role="group" aria-label="그래프 보기 범위">
         <button
@@ -73,9 +74,18 @@ const pick = (i: number) => {
 
     <template v-if="!collapsed">
       <template v-if="seriesState === 'ready' && values">
-        <h2 class="truncate text-[13px] font-bold text-slate-100">수온 시계열 · {{ label }}</h2>
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="truncate text-[13px] font-bold text-slate-100">수온 시계열 · {{ label }}</h2>
+          <!-- 범례 -->
+          <ul class="flex shrink-0 gap-3 text-[11px] text-muted max-sm:hidden">
+            <li class="flex items-center gap-1.5"><i class="w-3.5 border-t-2 border-neon-cyan"></i>그날 수온</li>
+            <li class="flex items-center gap-1.5"><i class="w-3.5 border-t border-dashed border-slate-300"></i>6년 평균</li>
+            <li class="flex items-center gap-1.5"><i class="h-2 w-3.5 rounded-xs bg-hot/55"></i>평소보다 따뜻</li>
+            <li class="flex items-center gap-1.5"><i class="h-2 w-3.5 rounded-xs bg-cold/55"></i>평소보다 참</li>
+          </ul>
+        </div>
         <div class="min-h-0 flex-1">
-          <SeriesChart :values="values" :dates="dates" :current="index ?? 0" :range="range" @select="pick" />
+          <SeriesChart :values="values" :dates="dates" :current="index ?? 0" :range="range" :average="average" @select="pick" />
         </div>
       </template>
 

@@ -17,6 +17,7 @@ import ObsDetailModal from "@/components/map/ObsDetailModal.vue";
 import TimeDock from "@/components/map/TimeDock.vue";
 import OceanPanel from "@/components/map/OceanPanel.vue";
 import { MAJOR_PORTS, type PortLandmark } from "@/constants/ports";
+import { dailyAverage } from "@/utils/climatology";
 
 const ION_TOKEN = import.meta.env.VITE_CESIUM_ACCESS_TOKEN as string | undefined;
 if (!ION_TOKEN) {
@@ -236,6 +237,16 @@ const clickedValues = computed<(number | null)[] | null>(() => {
   const raw = clickedSeries.value;
   if (!manifest || !raw) return null;
   return Array.from(raw, (v) => toValue(v, manifest.encoding));
+});
+
+// 하루의 평균치 계산
+const clickedAverage = computed<(number | null)[] | null>(() => {
+  const manifest = oceanStore.manifest;
+  const raw = clickedValues.value;
+
+  if(!manifest || !raw) return null;
+
+  return dailyAverage(raw, manifest.dates);
 });
 
 // 도크의 그래프 제목에 쓰는 지점 이름: 항만 이름, 없으면 좌표
@@ -499,6 +510,7 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
       :name="clicked.name"
       :sample="clickedSample"
       :delta="clickedDelta"
+      :average="clickedAverage?.[oceanStore.selectedIndex ?? 0] ?? null"
       :x="anchor.x"
       :y="anchor.y"
       :bounds="{ w: anchor.w, h: anchor.h }"
@@ -521,6 +533,7 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
       :values="clickedValues"
       :series-state="seriesState"
       :label="clickedLabel"
+      :average="clickedAverage"
     />
     <!-- 조위관측소 상세 모달 -->
     <ObsDetailModal />
