@@ -51,6 +51,25 @@ export function sstToColor(celsius: number | null): RGBA {
     return [mix(from[0], to[0]), mix(from[1], to[1]), mix(from[2], to[2]), WATER_ALPHA];
 }
 
+/**
+ * "min 도 이상 max 도 이하인 바다만 칠하는" 색 함수를 만들어 돌려준다.
+ * 돌려준 함수는 frameToPixels 의 colorOf 자리에 그대로 넣을 수 있다.
+ *
+ * 손으로 확인할 예: const colorOf = sstToColorInRange(10, 15)
+ *   colorOf(8)    → [0, 0, 0, 0]     (구간보다 차가움 → 투명)
+ *   colorOf(12)   → sstToColor(12)   (구간 안 → 원래 색)
+ *   colorOf(17)   → [0, 0, 0, 0]     (구간보다 따뜻함 → 투명)
+ *   colorOf(null) → [0, 0, 0, 0]     (육지)
+ */
+export function sstToColorInRange(min: number, max: number) {
+    return (celsius: number | null): RGBA => {
+        // 값이 없거나 구간 밖이면 투명. null 을 먼저 걸러야 뒤에서 숫자끼리 비교할 수 있다.
+        if (celsius === null || celsius < min || celsius > max) return [0, 0, 0, 0];
+
+        return sstToColor(celsius);
+    };
+}
+
 /** 변화량 색 기준 구간(°C). 이 밖의 값은 양 끝 색으로 고정(clamp). */
 export const DELTA_RANGE = 1.5;
 

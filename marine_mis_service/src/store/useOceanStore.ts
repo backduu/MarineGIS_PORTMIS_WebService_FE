@@ -34,6 +34,9 @@ export const useOceanStore = defineStore('ocean', () => {
         return manifest.value?.dates[selectedIndex.value - 1];
     });
 
+    const sstMin = ref(-2);
+    const sstMax = ref(35);
+
     const init = async () => {
         try {
             const manifestData = await loadManifest();
@@ -108,6 +111,8 @@ export const useOceanStore = defineStore('ocean', () => {
         mode,
         deltaThreshold,
         isLoadingFrame,
+        sstMin,
+        sstMax,
         init
     };
 });

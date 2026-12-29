@@ -6,7 +6,7 @@ import { onMounted, ref, shallowRef, computed, onBeforeUnmount, watch } from 'vu
 import * as Cesium from 'cesium';
 import { useMapStore } from '@/store/useMapStore';
 import { useOceanStore } from '@/store/useOceanStore';
-import { frameToPixels, smoothUpscale, fadeEdges } from '@/utils/oceanColor';
+import { frameToPixels, smoothUpscale, fadeEdges, sstToColorInRange } from '@/utils/oceanColor';
 import { deltaContourImage } from '@/utils/oceanContour';
 import { sampleAt, type SampleResult } from '@/utils/oceanSample';
 import { toValue, getCellSeries } from '@/services/oceanDataService';
@@ -109,7 +109,7 @@ const buildImage = () => {
   const frame = oceanStore.frame;
   if (!frame) return undefined;
   // 수온: 칸마다 색을 칠하고, 한 칸이 9km 라서 계단처럼 보이는 해안선은 4배로 키우며 매끈하게 한다.
-  const pixels = frameToPixels(frame, grid, encoding);
+  const pixels = frameToPixels(frame, grid, encoding, sstToColorInRange(oceanStore.sstMin, oceanStore.sstMax));
   const image = smoothUpscale(pixels, grid.nx, grid.ny, UPSCALE);
   // 격자가 끝나는 곳에서 색이 뚝 끊겨 "네모난 그림"처럼 보이지 않게 가장자리를 서서히 투명하게 한다.
   fadeEdges(image, EDGE_FEATHER_CELLS * UPSCALE);
@@ -363,9 +363,17 @@ const redrawSst = () => {
   else clearSst();
 };
 
-// 새 frame 이 도착하거나, 보기 방식(수온/전일 대비)이 바뀔 때마다 다시 그린다.
+// 지도 그림에 영향을 주는 값이 하나라도 바뀌면 다시 그린다.
+// (새 frame·deltaFrame 도착, 보기 방식, 전일 대비 표시 기준, 수온 표시 구간)
 watch(
-  [() => oceanStore.frame, () => oceanStore.deltaFrame, () => oceanStore.mode, () => oceanStore.deltaThreshold],
+  [
+    () => oceanStore.frame,
+    () => oceanStore.deltaFrame,
+    () => oceanStore.mode,
+    () => oceanStore.deltaThreshold,
+    () => oceanStore.sstMin,
+    () => oceanStore.sstMax,
+  ],
   redrawSst,
 );
 
