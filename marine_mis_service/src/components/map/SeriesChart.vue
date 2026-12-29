@@ -11,6 +11,7 @@ const props = defineProps<{
   current: number;           // 지금 선택된 날짜의 번호
   range: number;             // 한 번에 보여 줄 날 수. 0 이면 전체 기간
   average: (number | null)[] | null; // 날짜별 6년 평균, 없으면 null
+  show: { average: boolean; warm: boolean; cold: boolean }; // 차트 토글 필터링
 }>();
 
 const emit = defineEmits<{ select: [index: number] }>();
@@ -300,9 +301,9 @@ const fmt = (v: number) => v.toFixed(1);
         </g>
 
         <!-- 평균과의 차이 색칠 → 6년 평균(점선) → 그날 수온(실선) -->
-        <path :d="paths.between" class="fill-hot/55" clip-path="url(#series-above)" />
-        <path :d="paths.between" class="fill-cold/55" clip-path="url(#series-below)" />
-        <path :d="paths.mean" fill="none" stroke="#a0aec6" stroke-opacity="0.85" stroke-width="1.2" stroke-dasharray="4 4" />
+        <path v-if="show.warm" :d="paths.between" class="fill-hot/55" clip-path="url(#series-above)" />
+        <path v-if="show.cold" :d="paths.between" class="fill-cold/55" clip-path="url(#series-below)" />
+        <path v-if="show.average" :d="paths.mean" fill="none" stroke="#a0aec6" stroke-opacity="0.85" stroke-width="1.2" stroke-dasharray="4 4" />
         <path :d="paths.line" fill="none" stroke="#5ee0f0" stroke-width="1.6" stroke-linejoin="round" />
 
         <!-- 지금 선택된 날짜 -->

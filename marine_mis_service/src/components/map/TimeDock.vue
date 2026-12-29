@@ -22,6 +22,14 @@ const index = defineModel<number | undefined>();
 const playing = ref(false);
 const collapsed = ref(false);
 const range = ref(0);
+const show = ref({ average: true, warm: true, cold: true});
+
+// 범례 토글
+const TOGGLES = [
+  { key: 'average', label: '6년 평균', swatch: 'w-3.5 border-t border-dashed border-slate-300' },
+  { key: 'warm', label: '평소보다 따뜻', swatch: 'h-2 w-3.5 rounded-xs bg-hot/55' },
+  { key: 'cold', label: '평소보다 참', swatch: 'h-2 w-3.5 rounded-xs bg-cold/55' },
+] as const;
 
 const RANGES = [
   { value: 90, label: '90일' },
@@ -79,13 +87,21 @@ const pick = (i: number) => {
           <!-- 범례 -->
           <ul class="flex shrink-0 gap-3 text-[11px] text-muted max-sm:hidden">
             <li class="flex items-center gap-1.5"><i class="w-3.5 border-t-2 border-neon-cyan"></i>그날 수온</li>
-            <li class="flex items-center gap-1.5"><i class="w-3.5 border-t border-dashed border-slate-300"></i>6년 평균</li>
-            <li class="flex items-center gap-1.5"><i class="h-2 w-3.5 rounded-xs bg-hot/55"></i>평소보다 따뜻</li>
-            <li class="flex items-center gap-1.5"><i class="h-2 w-3.5 rounded-xs bg-cold/55"></i>평소보다 참</li>
+            <li v-for="t in TOGGLES" :key="t.key">
+              <button
+                type="button"
+                class="flex items-center gap-1.5 rounded transition hover:text-slate-100"
+                :class="show[t.key] ? '' : 'line-through opacity-40'"
+                :aria-pressed="show[t.key]"
+                @click="show[t.key] = !show[t.key]"
+              >
+                <i :class="t.swatch"></i>{{ t.label }}
+              </button>
+            </li>
           </ul>
         </div>
         <div class="min-h-0 flex-1">
-          <SeriesChart :values="values" :dates="dates" :current="index ?? 0" :range="range" :average="average" @select="pick" />
+          <SeriesChart :values="values" :dates="dates" :current="index ?? 0" :range="range" :average="average" @select="pick" :show="show"/>
         </div>
       </template>
 
