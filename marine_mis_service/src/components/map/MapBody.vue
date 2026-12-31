@@ -27,7 +27,7 @@ if (!ION_TOKEN) {
 }
 
 // 뷰어는 반드시 shallowRef 로 둔다. ref 로 두면 Vue 가 Cesium 내부 객체까지 프록시로 감싸서,
-// 지도에서 집은(pick) 엔티티가 우리가 넣은 것과 다른 객체가 된다. (불필요한 감시로 느려지기도 한다)
+// 지도에서 집은 엔티티가 우리가 넣은 것과 다른 객체가 된다. (불필요한 감시로 느려지기도 한다)
 const cesiumViewer = shallowRef<Cesium.Viewer | null>(null);
 const cesiumContainer = ref<HTMLElement | null>(null);
 const mapStore = useMapStore();
@@ -39,6 +39,7 @@ const initCesium = () => {
     cesiumViewer.value = null;
   }
   oceanEntity = undefined;
+  pillarEntities = [];
   clickHandler?.destroy();
   clickHandler = undefined;
   portEntities.clear();
@@ -91,6 +92,61 @@ const DELTA_UPSCALE = 8;
 // 그림의 바깥 테두리를 안쪽으로 몇 칸(약 9km × 칸 수)에 걸쳐 서서히 투명하게 할지
 const EDGE_FEATHER_CELLS = 8;
 
+// ── 층 띄우기
+// 수온 그림을 지구 표면에서 띄워 덮개처럼 보이게 함.
+const lifted = ref(false);
+const LIFT_HEIGHT = 120_000; // 덮개의 높이
+// 3D로 띄었을 때 보이는 테두리와 기둥선의 색
+const GUIDE_COLOR = Cesium.Color.fromCssColorString('#5ee0f0').withAlpha(0.6);
+// 네 모서리에서 땅까지 내리는 기둥선. 그림이 떠 있다는 것을 알 수 있게 한다.
+let pillarEntities: Cesium.Entity[] = [];
+
+// lifted 값에 맞게 직사각형의 높이·테두리·기둥선을 맞춘다.
+const applyLift = () => {
+  const viewer = cesiumViewer.value;
+  const manifest = oceanStore.manifest;
+  const rectangle = oceanEntity?.rectangle;
+  if (!viewer || !manifest || !rectangle) return;
+
+  // 높이를 주면 땅에서 떨어지고, undefined 면 다시 지형에 붙는다.
+  // Cesium.ConstantProperty는 Cesium에 값을 넣을 때 변하지 않는 값을 포장하는 것
+  rectangle.height = lifted.value ? new Cesium.ConstantProperty(LIFT_HEIGHT) : undefined;
+  // 테두리선은 높이를 준 직사각형에만 그릴 수 있다.
+  rectangle.outline = new Cesium.ConstantProperty(lifted.value);
+  rectangle.outlineColor = new Cesium.ConstantProperty(GUIDE_COLOR);
+
+  if (lifted.value && pillarEntities.length === 0) {
+    const { west, south, east, north } = manifest.bounds;
+    const corners = [[west, south], [east, south], [east, north], [west, north]] as const;
+    pillarEntities = corners.map(([lon, lat]) => viewer.entities.add({
+      polyline: {
+        positions: Cesium.Cartesian3.fromDegreesArrayHeights([lon, lat, 0, lon, lat, LIFT_HEIGHT]),
+        arcType: Cesium.ArcType.NONE, // 지표를 따라 휘지 않는 직선
+        width: 1.5,
+        material: GUIDE_COLOR,
+      },
+    }));
+  }
+  pillarEntities.forEach((pillar) => { pillar.show = lifted.value; });
+};
+
+const toggleLift = () => {
+  lifted.value = !lifted.value;
+  closeCard(); // 높이가 바뀌면 눌러 둔 점의 위치가 어긋나므로 카드를 닫는다
+  applyLift();
+
+  if (!lifted.value) {
+    resetView();
+    return;
+  }
+  // 위에서 곧장 내려다보면 높이가 안 보이므로, 남쪽에서 비스듬히 본다.
+  cesiumViewer.value?.camera.flyTo({
+    destination: Cesium.Cartesian3.fromDegrees(127.5, 26.5, 900_000),
+    orientation: { heading: 0, pitch: Cesium.Math.toRadians(-45), roll: 0 },
+    duration: 1.5,
+  });
+};
+
 // 지금 보기 방식(수온 / 전일 대비)에 맞는 이미지를 만든다. 보여줄 데이터가 없으면 undefined.
 const buildImage = () => {
   const manifest = oceanStore.manifest;
@@ -140,6 +196,7 @@ const drawSst = (image: { data: Uint8ClampedArray<ArrayBuffer>; width: number; h
         material: new Cesium.ImageMaterialProperty({ image: canvas, transparent: true }),
       },
     });
+    applyLift();
   } else {
     // 이미 있는 직사각형은 그림만 바꿔 끼운다.
     const material = oceanEntity.rectangle?.material;
@@ -302,7 +359,13 @@ const setupClick = (viewer: Cesium.Viewer) => {
     }
 
     //   지구 바깥(하늘, 우주)을 클릭하면 undefined 가 나온다. 그때는 그냥 return
-    const point = viewer.camera.pickEllipsoid(click.position, viewer.scene.globe.ellipsoid);
+    // 층을 띄웠으면 눈에 보이는 그림은 땅 위 LIFT_HEIGHT 에 있다. 같은 높이의 타원체에서 집어야 누른 곳이 맞는다.
+    const ground = viewer.scene.globe.ellipsoid;
+    const { x, y, z } = ground.radii;
+    const surface = lifted.value
+      ? new Cesium.Ellipsoid(x + LIFT_HEIGHT, y + LIFT_HEIGHT, z + LIFT_HEIGHT)
+      : ground;
+    const point = viewer.camera.pickEllipsoid(click.position, surface);
     if(point === undefined) return;
 
     //  라디안으로 변경
@@ -507,6 +570,17 @@ const addLandmarks = (viewer: Cesium.Viewer, portList: PortLandmark[] = MAJOR_PO
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
         </svg>
         한국 해역 보기
+      </button>
+      <button
+          @click="toggleLift"
+          :aria-pressed="lifted"
+          class="glass flex items-center gap-1.5 px-3 py-1.5 text-xs transition hover:text-neon-cyan active:scale-95"
+          :class="lifted ? 'text-neon-cyan' : 'text-slate-200'"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5" />
+        </svg>
+        {{ lifted ? '지도에 붙이기' : '3D로 띄우기' }}
       </button>
     </div>
 
